@@ -1,0 +1,19 @@
+{
+  "name": "onskelista",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Ønskelistene til nisseverkstedet: barn, ønsker og levering",
+  "scripts": {
+    "start": "node src/app.js",
+    "test": "node --test test/",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.3.0",
+    "express": "^4.21.1"
+  },
+  "devDependencies": {
+    "prettier": "^3.3.3"
+  }
+}

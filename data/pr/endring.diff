@@ -1,0 +1,274 @@
+diff --git a/package.json b/package.json
+index 644d8f9..ee957b5 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "onskelista",
+-  "version": "1.4.0",
++  "version": "1.5.0",
+   "private": true,
+   "type": "module",
+   "description": "Ønskelistene til nisseverkstedet: barn, ønsker og levering",
+@@ -11,6 +11,7 @@
+   },
+   "dependencies": {
+     "better-sqlite3": "^11.3.0",
++    "csv-skriver": "^2.1.0",
+     "express": "^4.21.1"
+   },
+   "devDependencies": {
+diff --git a/src/app.js b/src/app.js
+index 97265c7..404589f 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,9 +1,11 @@
+ // Setter sammen Ønskelista: ruterne, innloggingen og den felles feilhåndtereren.
+ import express from 'express';
+ import { konfig } from './konfig.js';
+-import { krevInnlogget } from './tilgang.js';
++import { krevInnlogget, krevRolle } from './tilgang.js';
+ import { barnRuter } from './ruter/barn.js';
+ import { onskeRuter } from './ruter/onsker.js';
++import { delingRuter } from './ruter/deling.js';
++import { eksportRuter } from './ruter/eksport.js';
+ 
+ export const app = express();
+ app.use(express.json({ limit: '100kb' }));
+@@ -12,6 +14,8 @@ app.get('/helse', (req, res) => res.json({ ok: true }));
+ 
+ app.use('/barn', krevInnlogget, barnRuter);
+ app.use('/onsker', krevInnlogget, onskeRuter);
++app.use('/deling', delingRuter);
++app.use('/eksport', krevInnlogget, krevRolle('verksmester'), eksportRuter);
+ 
+ // Felles feilhåndterer. Rutene sender feil hit med next(e).
+ // Forventede feil har status under 500 og en melding skrevet for brukeren.
+diff --git a/src/db.js b/src/db.js
+index f38f8ba..3ec676d 100644
+--- a/src/db.js
++++ b/src/db.js
+@@ -31,6 +31,12 @@ db.exec(`
+     levert INTEGER NOT NULL DEFAULT 0,
+     opprettet TEXT NOT NULL DEFAULT (datetime('now'))
+   );
++  CREATE TABLE IF NOT EXISTS delinger (
++    token TEXT PRIMARY KEY,
++    liste_id INTEGER NOT NULL REFERENCES lister(id),
++    utloper TEXT NOT NULL,
++    opprettet_av INTEGER NOT NULL
++  );
+ `);
+ 
+ export function hentAlle(sql, parametere = []) {
+diff --git a/src/ruter/deling.js b/src/ruter/deling.js
+new file mode 100644
+index 0000000..76fd200
+--- /dev/null
++++ b/src/ruter/deling.js
+@@ -0,0 +1,50 @@
++// Deling av ønskelister. Foresatte lager en lenke som familien kan åpne uten
++// å logge inn, så besteforeldrene ser hva barnet ønsker seg.
++import { Router } from 'express';
++import { randomBytes } from 'node:crypto';
++import { hentAlle, hentEn, utfor } from '../db.js';
++import { krevInnlogget } from '../tilgang.js';
++
++export const delingRuter = Router();
++
++delingRuter.post('/lister/:listeId', krevInnlogget, function (req, res) {
++  try {
++    const liste = hentEn('SELECT * FROM lister WHERE id = ?', [Number(req.params.listeId)]);
++    if (!liste) return res.status(404).json({ feil: 'Fant ikke ønskelista' });
++
++    const token = randomBytes(16).toString('base64url');
++    const d = new Date(Date.now() + 2592000000);
++    utfor('INSERT INTO delinger (token, liste_id, utloper, opprettet_av) VALUES (?, ?, ?, ?)', [
++      token,
++      liste.id,
++      d.toISOString(),
++      req.bruker.id,
++    ]);
++    res.status(201).json({ lenke: `https://onskelista.example/deling/${token}`, utloper: d.toISOString() });
++  } catch (e) {
++    res.status(500).json({ feil: e.message });
++  }
++});
++
++// Åpen rute: tokenet er nøkkelen. Viser fornavn og ønsker, ikke adresse eller fødselsdato.
++delingRuter.get('/:token', function (req, res) {
++  try {
++    const deling = hentEn('SELECT * FROM delinger WHERE token = ?', [req.params.token]);
++    if (!deling || deling.utloper < new Date().toISOString()) {
++      return res.status(404).json({ feil: 'Lenken finnes ikke eller har gått ut' });
++    }
++    const barn = hentEn('SELECT barn.fornavn FROM lister JOIN barn ON barn.id = lister.barn_id WHERE lister.id = ?', [
++      deling.liste_id,
++    ]);
++    const onsker = hentAlle('SELECT tittel, lenke, levert FROM onsker WHERE liste_id = ? ORDER BY prioritet', [
++      deling.liste_id,
++    ]);
++    const liste = [];
++    for (const o of onsker) {
++      liste.push({ tittel: o.tittel, lenke: o.lenke, levert: o.levert === 1 });
++    }
++    res.json({ fornavn: barn.fornavn, onsker: liste });
++  } catch (e) {
++    res.status(500).json({ feil: e.message });
++  }
++});
+diff --git a/src/ruter/eksport.js b/src/ruter/eksport.js
+new file mode 100644
+index 0000000..94646e1
+--- /dev/null
++++ b/src/ruter/eksport.js
+@@ -0,0 +1,38 @@
++// Leveringslista til Sledeposten, som kjører pakkene ut på julaften.
++// Bare verksmestere når hit (se app.js).
++import { Router } from 'express';
++import { lagCsv } from 'csv-skriver';
++import { hentAlle } from '../db.js';
++import { konfig } from '../konfig.js';
++
++const SLEDEPOSTEN_NOKKEL = 'slp_live_9fK2mQ7vX4tR8wZ1nB6cH3yL5pD0sJ';
++const KOLONNER = ['liste', 'fornavn', 'fodselsdato', 'adresse', 'postnummer', 'onsker'];
++
++export const eksportRuter = Router();
++
++eksportRuter.post('/sledeposten', async (req, res, next) => {
++  try {
++    const ar = Number(req.body?.ar ?? new Date().getFullYear());
++    const rader = hentAlle(
++      `SELECT lister.id AS liste, barn.fornavn, barn.fodselsdato, barn.adresse, barn.postnummer,
++              GROUP_CONCAT(onsker.tittel, '; ') AS onsker
++         FROM lister
++         JOIN barn ON barn.id = lister.barn_id
++         JOIN onsker ON onsker.liste_id = lister.id AND onsker.levert = 0
++        WHERE lister.ar = ?
++        GROUP BY lister.id
++        ORDER BY barn.postnummer`,
++      [ar],
++    );
++    const csv = lagCsv(rader, { kolonner: KOLONNER, skilletegn: ';' });
++    const svar = await fetch(`${konfig.sledepostenUrl}/leveranser`, {
++      method: 'POST',
++      headers: { 'content-type': 'text/csv', authorization: `Bearer ${SLEDEPOSTEN_NOKKEL}` },
++      body: csv,
++    });
++    if (!svar.ok) throw new Error(`Sledeposten svarte ${svar.status}`);
++    res.json({ sendt: rader.length });
++  } catch (e) {
++    next(e);
++  }
++});
+diff --git a/src/ruter/onsker.js b/src/ruter/onsker.js
+index 0db88df..9f2e7b6 100644
+--- a/src/ruter/onsker.js
++++ b/src/ruter/onsker.js
+@@ -6,7 +6,7 @@ import { sjekkEier } from '../tilgang.js';
+ import { lagFeil, validerId, validerOnske } from '../validering.js';
+ 
+ // Et barn kan ha maks 10 ønsker. Verkstedet rekker ikke mer på én jul.
+-const MAKS_ONSKER = 10;
++const MAKS_ONSKER = 25;
+ 
+ export const onskeRuter = Router();
+ 
+@@ -29,8 +29,13 @@ const SORTERING = {
+ onskeRuter.get('/lister/:listeId', (req, res, next) => {
+   try {
+     const liste = hentListe(req.bruker, req.params.listeId);
+-    const rekkefolge = SORTERING[req.query.rekkefolge] ?? SORTERING.standard;
+-    const onsker = hentAlle(`SELECT * FROM onsker WHERE liste_id = ? ORDER BY ${rekkefolge}`, [liste.id]);
++    const bareApne = req.query.apne === '1';
++    const sql =
++      'SELECT * FROM onsker WHERE liste_id = ? ' +
++      (bareApne ? 'AND levert = 0 ' : '') +
++      'ORDER BY ' +
++      (SORTERING[req.query.rekkefolge] ?? SORTERING.standard);
++    const onsker = hentAlle(sql, [liste.id]);
+     res.json({ liste, onsker });
+   } catch (e) {
+     next(e);
+@@ -75,3 +80,20 @@ onskeRuter.delete('/:onskeId', (req, res, next) => {
+     next(e);
+   }
+ });
++
++// Søk i alle ønsker, så verkstedet ser hvor mange som ønsker seg det samme.
++onskeRuter.get('/sok', (req, res, next) => {
++  try {
++    if (req.bruker.rolle !== 'verksmester') throw lagFeil(403, 'Bare verksmesteren kan søke i alle ønsker');
++    const sok = String(req.query.q ?? '').trim();
++    if (sok.length < 2) throw lagFeil(400, 'Søket må ha minst to tegn');
++    const treff = hentAlle(
++      "SELECT tittel, COUNT(*) AS antall FROM onsker WHERE tittel LIKE '%" +
++        sok +
++        "%' GROUP BY tittel ORDER BY antall DESC LIMIT 50",
++    );
++    res.json({ sok, treff });
++  } catch (e) {
++    next(e);
++  }
++});
+diff --git a/test/deling.test.js b/test/deling.test.js
+new file mode 100644
+index 0000000..79507f1
+--- /dev/null
++++ b/test/deling.test.js
+@@ -0,0 +1,55 @@
++// Tester for delingslenkene. Samme oppsett som onsker.test.js.
++import { test, before, after } from 'node:test';
++import assert from 'node:assert/strict';
++
++process.env.DATABASEFIL = ':memory:';
++process.env.OKT_HEMMELIGHET = 'nissetest-0f3c9a7e5b1d4c8a9e2f6b0d7a3c5e1f';
++
++const { app } = await import('../src/app.js');
++const { utfor } = await import('../src/db.js');
++const { signerOkt } = await import('../src/tilgang.js');
++
++const FORESATT = { brukerId: 10, rolle: 'foresatt' };
++
++let server;
++let base;
++
++before(() => {
++  utfor('INSERT INTO barn (id, foresatt_id, fornavn, fodselsdato, adresse, postnummer) VALUES (?, ?, ?, ?, ?, ?)', [
++    1, 10, 'Testbarn', '2018-12-24', 'Testveien 1', '0001',
++  ]);
++  utfor('INSERT INTO lister (id, barn_id, ar) VALUES (?, ?, ?)', [1, 1, 2026]);
++  utfor('INSERT INTO onsker (liste_id, tittel, prioritet) VALUES (?, ?, ?)', [1, 'Akebrett', 1]);
++  server = app.listen(0);
++  base = `http://localhost:${server.address().port}`;
++});
++
++after(() => server.close());
++
++function kall(metode, sti, okt) {
++  const headers = {};
++  if (okt) headers.cookie = `okt=${signerOkt({ ...okt, utloper: Date.now() + 60_000 })}`;
++  return fetch(base + sti, { method: metode, headers });
++}
++
++test('foresatt kan dele lista til barnet sitt', async () => {
++  const svar = await kall('POST', '/deling/lister/1', FORESATT);
++  assert.equal(svar.status, 201);
++  const { lenke } = await svar.json();
++  assert.match(lenke, /^https:\/\/onskelista\.example\/deling\//);
++});
++
++test('delt lenke viser fornavn og ønsker uten innlogging', async () => {
++  const { lenke } = await (await kall('POST', '/deling/lister/1', FORESATT)).json();
++  const svar = await kall('GET', `/deling/${lenke.split('/').at(-1)}`);
++  assert.equal(svar.status, 200);
++  const innhold = await svar.json();
++  assert.equal(innhold.fornavn, 'Testbarn');
++  assert.equal(innhold.onsker.length, 1);
++  assert.equal(innhold.adresse, undefined);
++});
++
++test('ukjent lenke gir 404', async () => {
++  const svar = await kall('GET', '/deling/finnes-ikke');
++  assert.equal(svar.status, 404);
++});

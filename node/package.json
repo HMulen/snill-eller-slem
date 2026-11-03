@@ -1,0 +1,15 @@
+{
+  "name": "nisseverksted",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "sjekk": "node src/sjekk.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.1.0"
+  },
+  "engines": {
+    "node": ">=20.12"
+  }
+}
