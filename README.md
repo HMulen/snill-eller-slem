@@ -37,7 +37,14 @@ cd java                             # eller cd kotlin, med de samme kommandoene
 ./gradlew run --args="PR #213 har kommet inn. Er den snill eller slem?"
 ```
 
-Node 20.12 eller nyere, Python 3.10 eller nyere, eller JDK 21 eller nyere for Java og Kotlin (`./gradlew` laster ned Gradle selv). Alle fire har samme navn på alt og leser de samme dataene, så et team kan ha nisser i hvert sitt språk.
+```bash
+cd go
+go run ./sjekk
+go run .
+go run . "PR #213 har kommet inn. Er den snill eller slem?"
+```
+
+Node 20.12 eller nyere, Python 3.10 eller nyere, JDK 21 eller nyere for Java og Kotlin (`./gradlew` laster ned Gradle selv), eller Go 1.24 eller nyere. Alle fem har samme navn på alt og leser de samme dataene, så et team kan ha nisser i hvert sitt språk.
 
 ## Hva ligger her
 
@@ -55,6 +62,7 @@ node/src/agent.js        agentløkken, nisse.js og sjekk.js som i verkstedet
 python/                  det samme i Python
 java/                    det samme i Java, i src/main/java/nisseverksted/ (Verksted, Verktoyene, Agent, Nisse ...)
 kotlin/                  det samme i Kotlin, i src/main/kotlin/nisseverksted/
+go/                      det samme i Go: verksted.go, verktoyene.go, og agent/ med løkken
 ```
 
 Koden i `data/repo/` kjøres ikke. Den er der for å leses. `les_pr` og `les_diff` tar `pr` (nummeret), og uten det får de #212.
@@ -109,6 +117,18 @@ val testnissen = Oppsett(
 
 // Legg den i verksmesterens verktøy:
 nisse("spor_testnissen", "Foreslår tester for det som er endret. Gi den hva PR-en gjør og hvilke filer som er endret.", testnissen),
+```
+
+```go
+var testnissen = agent.Oppsett{
+	Navn:    "testnissen",
+	Ikon:    "🧪",
+	System:  "Du er testnissen. Du ser hva som er endret, og foreslår tester ...",
+	Verktoy: []agent.Verktoy{lesDiff, lesFil},
+}
+
+// Legg den i verksmesterens verktøy:
+agent.Nisse("spor_testnissen", "Foreslår tester for det som er endret. Gi den hva PR-en gjør og hvilke filer som er endret.", testnissen),
 ```
 
 Nissen ser bare oppdraget. Skal den se på tre filer, må de tre filene stå i oppdraget.
