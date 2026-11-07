@@ -11,7 +11,7 @@ function hent(navn, standard) {
 
 export const konfig = {
   port: Number(hent('PORT', '3000')),
-  databasefil: hent('DATABASEFIL', 'onskelista.db'),
+  databasefil: hent('DATABASEFIL', 'onskelisten.db'),
   // Signerer innloggingsøktene. Settes i miljøet, også i testene.
   oktHemmelighet: hent('OKT_HEMMELIGHET'),
   // Sledeposten kjører pakkene ut på julaften. Avtalen er signert, integrasjonen kommer.

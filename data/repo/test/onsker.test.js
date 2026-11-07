@@ -43,7 +43,7 @@ test('ønske uten tittel gir 400', async () => {
   assert.equal(svar.status, 400);
 });
 
-test('andre foresatte får ikke se lista', async () => {
+test('andre foresatte får ikke se listen', async () => {
   const svar = await kall('GET', '/onsker/lister/1', ANNEN_FORESATT);
   assert.equal(svar.status, 403);
 });

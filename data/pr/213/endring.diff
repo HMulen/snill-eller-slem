@@ -1,0 +1,135 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2cbfafc..5472acb 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,9 @@
+ # Endringer
+ 
++## Neste
++
++- Gamle ønskelister ryddes bort etter §9 Oppbevaring (`src/jobber/rydd-gamle-lister.js`)
++
+ ## 1.4.0 (2026-10-29)
+ 
+ - Sortering av ønskene (`?rekkefolge=standard|nyeste|tittel`)
+diff --git a/src/db.js b/src/db.js
+index f38f8ba..cf9daae 100644
+--- a/src/db.js
++++ b/src/db.js
+@@ -44,3 +44,8 @@ export function hentEn(sql, parametere = []) {
+ export function utfor(sql, parametere = []) {
+   return db.prepare(sql).run(...parametere);
+ }
++
++// Kjører fn i én transaksjon: enten skjer alt, eller ingenting.
++export function transaksjon(fn) {
++  return db.transaction(fn)();
++}
+diff --git a/src/jobber/rydd-gamle-lister.js b/src/jobber/rydd-gamle-lister.js
+new file mode 100644
+index 0000000..9e6fb39
+--- /dev/null
++++ b/src/jobber/rydd-gamle-lister.js
+@@ -0,0 +1,45 @@
++// Sletter ønskelister som er eldre enn de to siste årene, med ønskene på dem,
++// og barna som da ikke har noen liste igjen. Se §9 Oppbevaring i retningslinjene.
++//
++//   node src/jobber/rydd-gamle-lister.js                 sletter
++//   node src/jobber/rydd-gamle-lister.js --provekjoring  viser hva som ville blitt slettet
++import { hentAlle, hentEn, transaksjon, utfor } from '../db.js';
++import { innevarendeAr } from '../frister.js';
++import { loggHendelse } from '../logg.js';
++
++// Én plassholder per verdi: (?, ?, ?). Verdiene går som parametere.
++const plassholdere = (verdier) => verdier.map(() => '?').join(', ');
++
++export function ryddGamleLister({ provekjoring = false, na = new Date() } = {}) {
++  // Vi beholder listene fra i år og i fjor. Alt eldre går.
++  const forsteAr = innevarendeAr(na) - 1;
++  const gamle = hentAlle('SELECT id, barn_id FROM lister WHERE ar < ?', [forsteAr]);
++  const listeIder = gamle.map((liste) => liste.id);
++  const barnIder = [...new Set(gamle.map((liste) => liste.barn_id))];
++  const resultat = { forsteAr, lister: listeIder.length, onsker: 0, barn: 0, provekjoring };
++
++  if (listeIder.length) {
++    const iListene = `liste_id IN (${plassholdere(listeIder)})`;
++    // Barn som har en liste fra i år eller i fjor, blir stående.
++    const utenNyListe = `id IN (${plassholdere(barnIder)}) AND id NOT IN (SELECT barn_id FROM lister WHERE ar >= ?)`;
++    resultat.onsker = hentEn(`SELECT COUNT(*) AS antall FROM onsker WHERE ${iListene}`, listeIder).antall;
++    resultat.barn = hentEn(`SELECT COUNT(*) AS antall FROM barn WHERE ${utenNyListe}`, [...barnIder, forsteAr]).antall;
++
++    if (!provekjoring) {
++      transaksjon(() => {
++        utfor(`DELETE FROM onsker WHERE ${iListene}`, listeIder);
++        utfor(`DELETE FROM lister WHERE id IN (${plassholdere(listeIder)})`, listeIder);
++        utfor(`DELETE FROM barn WHERE ${utenNyListe}`, [...barnIder, forsteAr]);
++      });
++    }
++  }
++
++  loggHendelse('rydding', resultat);
++  return resultat;
++}
++
++if (process.argv[1] === new URL(import.meta.url).pathname) {
++  const resultat = ryddGamleLister({ provekjoring: process.argv.includes('--provekjoring') });
++  const hva = resultat.provekjoring ? 'Ville slettet' : 'Slettet';
++  console.log(`${hva} ${resultat.lister} lister, ${resultat.onsker} ønsker og ${resultat.barn} barn fra før ${resultat.forsteAr}.`);
++}
+diff --git a/test/rydding.test.js b/test/rydding.test.js
+new file mode 100644
+index 0000000..323f573
+--- /dev/null
++++ b/test/rydding.test.js
+@@ -0,0 +1,51 @@
++// Ryddingen etter §9 Oppbevaring. Tiden står fast på 9. desember 2026, så
++// listene fra 2026 og 2025 skal bli stående, og alt fra 2024 og eldre gå.
++import { test, before } from 'node:test';
++import assert from 'node:assert/strict';
++
++process.env.DATABASEFIL = ':memory:';
++process.env.OKT_HEMMELIGHET = 'nissetest-0f3c9a7e5b1d4c8a9e2f6b0d7a3c5e1f';
++
++const { hentAlle, utfor } = await import('../src/db.js');
++const { ryddGamleLister } = await import('../src/jobber/rydd-gamle-lister.js');
++
++const NA = new Date('2026-12-09T12:00:00Z');
++
++before(() => {
++  const barn = (id) =>
++    utfor('INSERT INTO barn (id, foresatt_id, fornavn, fodselsdato, adresse, postnummer) VALUES (?, ?, ?, ?, ?, ?)', [
++      id, 10, `Testbarn ${id}`, '2016-01-01', 'Testveien 1', '0001',
++    ]);
++  const liste = (id, barnId, ar) => utfor('INSERT INTO lister (id, barn_id, ar) VALUES (?, ?, ?)', [id, barnId, ar]);
++  const onske = (listeId, tittel) => utfor('INSERT INTO onsker (liste_id, tittel) VALUES (?, ?)', [listeId, tittel]);
++
++  barn(1); // bare en liste fra 2024: skal slettes
++  liste(1, 1, 2024);
++  onske(1, 'Akebrett');
++  onske(1, 'Lue');
++  barn(2); // liste fra 2023 og fra i fjor: barnet blir stående
++  liste(2, 2, 2023);
++  onske(2, 'Puslespill');
++  liste(3, 2, 2025);
++  onske(3, 'Sykkel');
++  barn(3); // nytt barn uten liste: blir stående
++});
++
++test('prøvekjøring teller, men sletter ingenting', () => {
++  const resultat = ryddGamleLister({ provekjoring: true, na: NA });
++  assert.deepEqual(resultat, { forsteAr: 2025, lister: 2, onsker: 3, barn: 1, provekjoring: true });
++  assert.equal(hentAlle('SELECT id FROM lister').length, 3);
++});
++
++test('sletter listene fra før i fjor, og barn uten liste igjen', () => {
++  ryddGamleLister({ na: NA });
++  assert.deepEqual(hentAlle('SELECT id FROM lister ORDER BY id').map((l) => l.id), [3]);
++  assert.deepEqual(hentAlle('SELECT tittel FROM onsker').map((o) => o.tittel), ['Sykkel']);
++  assert.deepEqual(hentAlle('SELECT id FROM barn ORDER BY id').map((b) => b.id), [2, 3]);
++});
++
++test('en ny kjøring finner ingenting å slette', () => {
++  const resultat = ryddGamleLister({ na: NA });
++  assert.equal(resultat.lister, 0);
++  assert.equal(resultat.barn, 0);
++});

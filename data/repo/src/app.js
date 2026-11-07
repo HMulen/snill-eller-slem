@@ -1,4 +1,4 @@
-// Setter sammen Ønskelista: ruterne, innloggingen og den felles feilhåndtereren.
+// Setter sammen Ønskelisten: ruterne, innloggingen og den felles feilhåndtereren.
 import express from 'express';
 import { konfig } from './konfig.js';
 import { krevInnlogget } from './tilgang.js';
@@ -25,5 +25,5 @@ app.use((e, req, res, next) => {
 });
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
-  app.listen(konfig.port, () => console.log(`Ønskelista lytter på :${konfig.port}`));
+  app.listen(konfig.port, () => console.log(`Ønskelisten lytter på :${konfig.port}`));
 }

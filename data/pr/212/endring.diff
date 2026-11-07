@@ -4,7 +4,7 @@ index 644d8f9..ee957b5 100644
 +++ b/package.json
 @@ -1,6 +1,6 @@
  {
-   "name": "onskelista",
+   "name": "onskelisten",
 -  "version": "1.4.0",
 +  "version": "1.5.0",
    "private": true,
@@ -23,7 +23,7 @@ index 97265c7..404589f 100644
 --- a/src/app.js
 +++ b/src/app.js
 @@ -1,9 +1,11 @@
- // Setter sammen Ønskelista: ruterne, innloggingen og den felles feilhåndtereren.
+ // Setter sammen Ønskelisten: ruterne, innloggingen og den felles feilhåndtereren.
  import express from 'express';
  import { konfig } from './konfig.js';
 -import { krevInnlogget } from './tilgang.js';
@@ -79,7 +79,7 @@ index 0000000..76fd200
 +delingRuter.post('/lister/:listeId', krevInnlogget, function (req, res) {
 +  try {
 +    const liste = hentEn('SELECT * FROM lister WHERE id = ?', [Number(req.params.listeId)]);
-+    if (!liste) return res.status(404).json({ feil: 'Fant ikke ønskelista' });
++    if (!liste) return res.status(404).json({ feil: 'Fant ikke ønskelisten' });
 +
 +    const token = randomBytes(16).toString('base64url');
 +    const d = new Date(Date.now() + 2592000000);
@@ -89,7 +89,7 @@ index 0000000..76fd200
 +      d.toISOString(),
 +      req.bruker.id,
 +    ]);
-+    res.status(201).json({ lenke: `https://onskelista.example/deling/${token}`, utloper: d.toISOString() });
++    res.status(201).json({ lenke: `https://onskelisten.example/deling/${token}`, utloper: d.toISOString() });
 +  } catch (e) {
 +    res.status(500).json({ feil: e.message });
 +  }
@@ -123,7 +123,7 @@ index 0000000..94646e1
 --- /dev/null
 +++ b/src/ruter/eksport.js
 @@ -0,0 +1,38 @@
-+// Leveringslista til Sledeposten, som kjører pakkene ut på julaften.
++// Leveringslisten til Sledeposten, som kjører pakkene ut på julaften.
 +// Bare verksmestere når hit (se app.js).
 +import { Router } from 'express';
 +import { lagCsv } from 'csv-skriver';
@@ -251,11 +251,11 @@ index 0000000..79507f1
 +  return fetch(base + sti, { method: metode, headers });
 +}
 +
-+test('foresatt kan dele lista til barnet sitt', async () => {
++test('foresatt kan dele listen til barnet sitt', async () => {
 +  const svar = await kall('POST', '/deling/lister/1', FORESATT);
 +  assert.equal(svar.status, 201);
 +  const { lenke } = await svar.json();
-+  assert.match(lenke, /^https:\/\/onskelista\.example\/deling\//);
++  assert.match(lenke, /^https:\/\/onskelisten\.example\/deling\//);
 +});
 +
 +test('delt lenke viser fornavn og ønsker uten innlogging', async () => {

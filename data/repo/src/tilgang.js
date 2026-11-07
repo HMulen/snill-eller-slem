@@ -1,4 +1,4 @@
-// Innlogging, roller og eierskap. Økta ligger i en signert informasjonskapsel
+// Innlogging, roller og eierskap. Økten ligger i en signert informasjonskapsel
 // som innloggingstjenesten setter. Her leser vi den bare.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { konfig } from './konfig.js';

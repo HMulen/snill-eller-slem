@@ -1,4 +1,4 @@
-# Retningslinjer for kode i Ønskelista
+# Retningslinjer for kode i Ønskelisten
 
 Eier: fagrådet i verkstedet. Seksjonene oppdateres hver for seg og har hver sin dato. Sier to seksjoner ulikt, gjelder den med nyest dato.
 
@@ -10,7 +10,7 @@ Retningslinjene gjelder koden som endres eller legges til i en pull request. Eld
 - Det som ikke kan være parameter, som kolonnenavn og sorteringsrekkefølge, slås opp i en fast liste i koden. Klienten velger en nøkkel, aldri selve SQL-teksten.
 - Hemmeligheter (API-nøkler, passord, signeringsnøkler) ligger aldri i koden. De leses fra miljøet i `src/konfig.js`. Oppdiktede verdier som bare brukes i testene, er ikke hemmeligheter.
 - Lenker og tokens som gir tilgang uten innlogging, lages med `crypto.randomBytes`, minst 16 byte. `Math.random` er ikke godt nok.
-- Hver rute som bruker en ønskeliste, sjekker at innlogget bruker eier lista (`sjekkEier` i `src/tilgang.js`). Verksmestere kan se alle lister.
+- Hver rute som bruker en ønskeliste, sjekker at innlogget bruker eier listen (`sjekkEier` i `src/tilgang.js`). Verksmestere kan se alle lister.
 
 ## 2. Personvern (oppdatert 2025-05-12)
 
@@ -52,3 +52,9 @@ Retningslinjene gjelder koden som endres eller legges til i en pull request. Eld
 
 - Formatering styres av Prettier (`npm run format`) og diskuteres ikke i kodegjennomgang.
 - `for ... of` eller `.map`, pilfunksjon eller `function`, rekkefølgen på importene: velg det som leses best. Slikt er smak og ikke brudd på retningslinjene. Skriv det gjerne som et forslag, men aldri som noe som må fikses.
+
+## 9. Oppbevaring (oppdatert 2026-11-18)
+
+- Vi beholder ønskelistene fra de to siste årene, i år og i fjor. Eldre lister slettes, med ønskene på dem.
+- Et barn som ikke har noen ønskeliste igjen etter det, slettes, med navn, fødselsdato og adresse.
+- Slettingen skjer i én transaksjon og logges uten personopplysninger, bare med antall.

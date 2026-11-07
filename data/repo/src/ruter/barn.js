@@ -1,6 +1,8 @@
 // Barna til den innloggede foresatte, og nye ønskelister til dem.
 import { Router } from 'express';
 import { hentAlle, hentEn, utfor } from '../db.js';
+import { innevarendeAr } from '../frister.js';
+import { loggHendelse } from '../logg.js';
 import { validerId } from '../validering.js';
 
 export const barnRuter = Router();
@@ -26,6 +28,7 @@ barnRuter.post('/', (req, res) => {
       'INSERT INTO barn (foresatt_id, fornavn, fodselsdato, adresse, postnummer) VALUES (?, ?, ?, ?, ?)',
       [req.bruker.id, fornavn, fodselsdato, adresse, postnummer],
     );
+    loggHendelse('barn_registrert', { barnId: lastInsertRowid, foresattId: req.bruker.id });
     res.status(201).json({ id: lastInsertRowid });
   } catch (e) {
     res.status(500).json({ feil: e.message });
@@ -37,10 +40,7 @@ barnRuter.post('/:barnId/lister', (req, res) => {
     const barnId = validerId(req.params.barnId);
     const barn = hentEn('SELECT id FROM barn WHERE id = ? AND foresatt_id = ?', [barnId, req.bruker.id]);
     if (!barn) return res.status(404).json({ feil: 'Fant ikke barnet' });
-    const { lastInsertRowid } = utfor('INSERT INTO lister (barn_id, ar) VALUES (?, ?)', [
-      barnId,
-      new Date().getFullYear(),
-    ]);
+    const { lastInsertRowid } = utfor('INSERT INTO lister (barn_id, ar) VALUES (?, ?)', [barnId, innevarendeAr()]);
     res.status(201).json({ id: lastInsertRowid });
   } catch (e) {
     res.status(500).json({ feil: e.message });

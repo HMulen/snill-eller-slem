@@ -9,13 +9,27 @@ const DATA = path.join(import.meta.dirname, '..', '..', 'data');
 const REPO = path.join(DATA, 'repo');
 const lesTekst = (...deler) => fs.readFileSync(path.join(DATA, ...deler), 'utf8');
 
-// Deler diffen opp per fil og setter linjenummeret i fila etter endringen foran
+// Hver pull request ligger i data/pr/<nummer>/. Uten nummer gjelder det #212.
+const STANDARD_PR = '212';
+
+function finnPr(pr) {
+  if (pr === undefined || pr === null || pr === '') return STANDARD_PR;
+  const alle = fs
+    .readdirSync(path.join(DATA, 'pr'))
+    .filter((n) => /^\d+$/.test(n))
+    .sort((a, b) => Number(a) - Number(b));
+  const s = String(pr).trim().replace(/^#/, '');
+  if (alle.includes(s)) return s;
+  throw new Error(`Fant ikke PR «${pr}». Pull requestene er: ${alle.map((n) => `#${n}`).join(', ')}`);
+}
+
+// Deler diffen opp per fil og setter linjenummeret i filen etter endringen foran
 // hver linje, så nissene kan oppgi funn med fil og linje uten å regne selv.
 //   +  16 | const d = ...     lagt til, linje 16 etter endringen
 //   -     | const x = ...     fjernet, finnes ikke etter endringen
 //      17 | ...               uendret
-function lesDiffen() {
-  let tekst = lesTekst('pr', 'endring.diff');
+function lesDiffen(nr) {
+  let tekst = lesTekst('pr', nr, 'endring.diff');
   if (tekst.endsWith('\n')) tekst = tekst.slice(0, -1);
   const filer = [];
   let fil = null;
@@ -66,7 +80,7 @@ function finnDiffFil(filer, sok) {
   const treff = eksakt.length ? eksakt : filer.filter((f) => f.fil.endsWith(`/${s}`));
   if (treff.length === 1) return treff[0];
   if (!treff.length) {
-    throw new Error(`Fila «${sok}» er ikke endret i pull requesten. Endrede filer: ${filer.map((f) => f.fil).join(', ')}`);
+    throw new Error(`Filen «${sok}» er ikke endret i pull requesten. Endrede filer: ${filer.map((f) => f.fil).join(', ')}`);
   }
   throw new Error(`«${sok}» matcher flere filer: ${treff.map((f) => f.fil).join(', ')}. Bruk hele stien.`);
 }
@@ -75,13 +89,18 @@ export const lesPr = {
   definisjon: {
     name: 'les_pr',
     description:
-      'Leser pull requesten: tittel, forfatter og beskrivelsen av hva den gjør, pluss lista over endrede filer ' +
-      '(status ny eller endret, og antall linjer lagt til og fjernet). Beskrivelsen er det forfatteren sier, ikke nødvendigvis det koden gjør.',
-    input_schema: { type: 'object', properties: {} },
+      'Leser en pull request: tittel, forfatter og beskrivelsen av hva den gjør, pluss listen over endrede filer ' +
+      '(status ny eller endret, og antall linjer lagt til og fjernet). Beskrivelsen er det forfatteren sier, ikke nødvendigvis det koden gjør. Uten pr: #212. Et nummer som ikke finnes, gir listen over pull requestene.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        pr: { type: 'number', description: 'Nummeret på pull requesten, f.eks. 213. Utelat for #212.' },
+      },
+    },
   },
-  kjør: async () => ({
-    beskrivelse: lesTekst('pr', 'beskrivelse.md'),
-    filer: lesDiffen().map(({ fil, status, lagt_til, fjernet }) => ({ fil, status, lagt_til, fjernet })),
+  kjør: async ({ pr } = {}) => ({
+    beskrivelse: lesTekst('pr', finnPr(pr), 'beskrivelse.md'),
+    filer: lesDiffen(finnPr(pr)).map(({ fil, status, lagt_til, fjernet }) => ({ fil, status, lagt_til, fjernet })),
   }),
 };
 
@@ -89,18 +108,19 @@ export const lesDiff = {
   definisjon: {
     name: 'les_diff',
     description:
-      'Leser endringene i pull requesten som unified diff. Uten fil: hele diffen. Med fil (hele stien eller filnavnet): bare den fila. ' +
-      'Foran hver linje står linjenummeret i fila etter endringen, så funn kan oppgis med fil og linje. ' +
-      'Linjer med + er lagt til, linjer med - er fjernet og har ikke nummer. Diffen viser bare de endrede linjene og noen linjer rundt.',
+      'Leser endringene i en pull request som unified diff. Uten fil: hele diffen. Med fil (hele stien eller filnavnet): bare den filen. ' +
+      'Foran hver linje står linjenummeret i filen etter endringen, så funn kan oppgis med fil og linje. ' +
+      'Linjer med + er lagt til, linjer med - er fjernet og har ikke nummer. Diffen viser bare de endrede linjene og noen linjer rundt. Uten pr: #212.',
     input_schema: {
       type: 'object',
       properties: {
-        fil: { type: 'string', description: 'Fila du vil se, f.eks. src/app.js eller app.js. Utelat for hele diffen.' },
+        fil: { type: 'string', description: 'Filen du vil se, f.eks. src/app.js eller app.js. Utelat for hele diffen.' },
+        pr: { type: 'number', description: 'Nummeret på pull requesten, f.eks. 213. Utelat for #212.' },
       },
     },
   },
-  kjør: async ({ fil } = {}) => {
-    const filer = lesDiffen();
+  kjør: async ({ fil, pr } = {}) => {
+    const filer = lesDiffen(finnPr(pr));
     if (fil) return finnDiffFil(filer, fil).linjer.join('\n');
     return filer.map((f) => f.linjer.join('\n')).join('\n');
   },
@@ -143,18 +163,18 @@ export const lesFil = {
     name: 'les_fil',
     description:
       'Leser en hel fil fra kodeprosjektet slik den var før pull requesten, med linjenummer foran hver linje. ' +
-      'Bruk den for å se sammenhengen rundt en endring: det som står over og under, og resten av fila. ' +
-      'Linjenumrene gjelder fila før endringen og kan avvike fra diffen. Filer som er nye i pull requesten, finnes ikke her.',
+      'Bruk den for å se sammenhengen rundt en endring: det som står over og under, og resten av filen. ' +
+      'Linjenumrene gjelder filen før endringen og kan avvike fra diffen. Filer som er nye i pull requesten, finnes ikke her.',
     input_schema: {
       type: 'object',
       properties: { fil: { type: 'string', description: 'Stien i prosjektet, f.eks. src/app.js.' } },
       required: ['fil'],
     },
   },
-  // TODO: Les fila fra data/repo/ (REPO over) og returner den med linjenummer
+  // TODO: Les filen fra data/repo/ (REPO over) og returner den med linjenummer
   // foran hver linje, på samme form som les_diff («  12 | kode»). Stien kommer
   // fra modellen, så sørg for at den ikke kan peke ut av data/repo/ (../ eller
-  // absolutt sti). Finnes ikke fila, kast en Error som lister filene som finnes.
+  // absolutt sti). Finnes ikke filen, kast en Error som lister filene som finnes.
   kjør: null,
 };
 

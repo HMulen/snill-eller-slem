@@ -15,19 +15,35 @@ def _les_tekst(*deler):
     return DATA.joinpath(*deler).read_text(encoding="utf-8")
 
 
+# Hver pull request ligger i data/pr/<nummer>/. Uten nummer gjelder det #212.
+STANDARD_PR = "212"
+
+
+def _finn_pr(pr):
+    if pr is None or pr == "":
+        return STANDARD_PR
+    if isinstance(pr, float) and pr.is_integer():
+        pr = int(pr)
+    alle = sorted((p.name for p in (DATA / "pr").iterdir() if re.fullmatch(r"\d+", p.name)), key=int)
+    s = re.sub(r"^#", "", str(pr).strip())
+    if s in alle:
+        return s
+    raise ValueError(f"Fant ikke PR «{pr}». Pull requestene er: {', '.join(f'#{n}' for n in alle)}")
+
+
 def _vis(merke, nr, resten):
     return f"{merke}{nr} |" + (f" {resten}" if resten else "")
 
 
-def _les_diffen():
-    """Deler diffen opp per fil og setter linjenummeret i fila etter endringen foran
+def _les_diffen(nr):
+    """Deler diffen opp per fil og setter linjenummeret i filen etter endringen foran
     hver linje, så nissene kan oppgi funn med fil og linje uten å regne selv.
 
       +  16 | const d = ...     lagt til, linje 16 etter endringen
       -     | const x = ...     fjernet, finnes ikke etter endringen
          17 | ...               uendret
     """
-    tekst = _les_tekst("pr", "endring.diff")
+    tekst = _les_tekst("pr", nr, "endring.diff")
     if tekst.endswith("\n"):
         tekst = tekst[:-1]
     filer = []
@@ -78,17 +94,18 @@ def _finn_diff_fil(filer, søk):
         return treff[0]
     if not treff:
         alle = ", ".join(f["fil"] for f in filer)
-        raise ValueError(f"Fila «{søk}» er ikke endret i pull requesten. Endrede filer: {alle}")
+        raise ValueError(f"Filen «{søk}» er ikke endret i pull requesten. Endrede filer: {alle}")
     flere = ", ".join(f["fil"] for f in treff)
     raise ValueError(f"«{søk}» matcher flere filer: {flere}. Bruk hele stien.")
 
 
-def _les_pr():
+def _les_pr(pr=None):
+    nr = _finn_pr(pr)
     return {
-        "beskrivelse": _les_tekst("pr", "beskrivelse.md"),
+        "beskrivelse": _les_tekst("pr", nr, "beskrivelse.md"),
         "filer": [
             {"fil": f["fil"], "status": f["status"], "lagt_til": f["lagt_til"], "fjernet": f["fjernet"]}
-            for f in _les_diffen()
+            for f in _les_diffen(nr)
         ],
     }
 
@@ -97,17 +114,22 @@ les_pr = {
     "definisjon": {
         "name": "les_pr",
         "description": (
-            "Leser pull requesten: tittel, forfatter og beskrivelsen av hva den gjør, pluss lista over endrede filer "
-            "(status ny eller endret, og antall linjer lagt til og fjernet). Beskrivelsen er det forfatteren sier, ikke nødvendigvis det koden gjør."
+            "Leser en pull request: tittel, forfatter og beskrivelsen av hva den gjør, pluss listen over endrede filer "
+            "(status ny eller endret, og antall linjer lagt til og fjernet). Beskrivelsen er det forfatteren sier, ikke nødvendigvis det koden gjør. Uten pr: #212. Et nummer som ikke finnes, gir listen over pull requestene."
         ),
-        "input_schema": {"type": "object", "properties": {}},
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pr": {"type": "number", "description": "Nummeret på pull requesten, f.eks. 213. Utelat for #212."},
+            },
+        },
     },
     "kjør": _les_pr,
 }
 
 
-def _les_diff(fil=None):
-    filer = _les_diffen()
+def _les_diff(fil=None, pr=None):
+    filer = _les_diffen(_finn_pr(pr))
     if fil:
         return "\n".join(_finn_diff_fil(filer, fil)["linjer"])
     return "\n".join("\n".join(f["linjer"]) for f in filer)
@@ -117,14 +139,15 @@ les_diff = {
     "definisjon": {
         "name": "les_diff",
         "description": (
-            "Leser endringene i pull requesten som unified diff. Uten fil: hele diffen. Med fil (hele stien eller filnavnet): bare den fila. "
-            "Foran hver linje står linjenummeret i fila etter endringen, så funn kan oppgis med fil og linje. "
-            "Linjer med + er lagt til, linjer med - er fjernet og har ikke nummer. Diffen viser bare de endrede linjene og noen linjer rundt."
+            "Leser endringene i en pull request som unified diff. Uten fil: hele diffen. Med fil (hele stien eller filnavnet): bare den filen. "
+            "Foran hver linje står linjenummeret i filen etter endringen, så funn kan oppgis med fil og linje. "
+            "Linjer med + er lagt til, linjer med - er fjernet og har ikke nummer. Diffen viser bare de endrede linjene og noen linjer rundt. Uten pr: #212."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "fil": {"type": "string", "description": "Fila du vil se, f.eks. src/app.js eller app.js. Utelat for hele diffen."},
+                "fil": {"type": "string", "description": "Filen du vil se, f.eks. src/app.js eller app.js. Utelat for hele diffen."},
+                "pr": {"type": "number", "description": "Nummeret på pull requesten, f.eks. 213. Utelat for #212."},
             },
         },
     },
@@ -177,8 +200,8 @@ les_fil = {
         "name": "les_fil",
         "description": (
             "Leser en hel fil fra kodeprosjektet slik den var før pull requesten, med linjenummer foran hver linje. "
-            "Bruk den for å se sammenhengen rundt en endring: det som står over og under, og resten av fila. "
-            "Linjenumrene gjelder fila før endringen og kan avvike fra diffen. Filer som er nye i pull requesten, finnes ikke her."
+            "Bruk den for å se sammenhengen rundt en endring: det som står over og under, og resten av filen. "
+            "Linjenumrene gjelder filen før endringen og kan avvike fra diffen. Filer som er nye i pull requesten, finnes ikke her."
         ),
         "input_schema": {
             "type": "object",
@@ -186,10 +209,10 @@ les_fil = {
             "required": ["fil"],
         },
     },
-    # TODO: Les fila fra data/repo/ (REPO over) og returner den med linjenummer
+    # TODO: Les filen fra data/repo/ (REPO over) og returner den med linjenummer
     # foran hver linje, på samme form som les_diff («  12 | kode»). Stien kommer
     # fra modellen, så sørg for at den ikke kan peke ut av data/repo/ (../ eller
-    # absolutt sti). Finnes ikke fila, kast en feil (raise ValueError) som lister
+    # absolutt sti). Finnes ikke filen, kast en feil (raise ValueError) som lister
     # filene som finnes.
     "kjør": None,
 }

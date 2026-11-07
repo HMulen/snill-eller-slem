@@ -10,10 +10,10 @@ const MAKS_ONSKER = 10;
 
 export const onskeRuter = Router();
 
-// Henter lista og sjekker at den som spør, får se den. Kaster 404 eller 403.
+// Henter listen og sjekker at den som spør, får se den. Kaster 404 eller 403.
 function hentListe(bruker, listeId) {
   const liste = hentEn('SELECT * FROM lister WHERE id = ?', [validerId(listeId)]);
-  if (!liste) throw lagFeil(404, 'Fant ikke ønskelista');
+  if (!liste) throw lagFeil(404, 'Fant ikke ønskelisten');
   sjekkEier(bruker, liste);
   return liste;
 }
@@ -42,7 +42,7 @@ onskeRuter.post('/lister/:listeId', (req, res, next) => {
     const liste = hentListe(req.bruker, req.params.listeId);
     const onske = validerOnske(req.body);
     const { antall } = hentEn('SELECT COUNT(*) AS antall FROM onsker WHERE liste_id = ?', [liste.id]);
-    if (antall >= MAKS_ONSKER) throw lagFeil(400, `Lista er full (maks ${MAKS_ONSKER} ønsker)`);
+    if (antall >= MAKS_ONSKER) throw lagFeil(400, `Listen er full (maks ${MAKS_ONSKER} ønsker)`);
     const { lastInsertRowid } = utfor(
       'INSERT INTO onsker (liste_id, tittel, lenke, prioritet) VALUES (?, ?, ?, ?)',
       [liste.id, onske.tittel, onske.lenke, onske.prioritet],

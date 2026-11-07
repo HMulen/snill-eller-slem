@@ -1,0 +1,88 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2cbfafc..a78f729 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,9 @@
+ # Endringer
+ 
++## Neste
++
++- Foresatte kan endre og flytte ønsker (`PATCH /onsker/:onskeId`)
++
+ ## 1.4.0 (2026-10-29)
+ 
+ - Sortering av ønskene (`?rekkefolge=standard|nyeste|tittel`)
+diff --git a/src/ruter/onsker.js b/src/ruter/onsker.js
+index 09c8e76..8d332f5 100644
+--- a/src/ruter/onsker.js
++++ b/src/ruter/onsker.js
+@@ -53,6 +53,28 @@ onskeRuter.post('/lister/:listeId', (req, res, next) => {
+   }
+ });
+ 
++// Foresatte kan rette et ønske, eller flytte det til ønskelisten til et søsken.
++onskeRuter.patch('/:onskeId', (req, res, next) => {
++  try {
++    const onske = hentEn('SELECT * FROM onsker WHERE id = ?', [validerId(req.params.onskeId)]);
++    if (!onske) throw lagFeil(404, 'Fant ikke ønsket');
++    hentListe(req.bruker, onske.liste_id);
++    if (onske.levert) throw lagFeil(409, 'Ønsket er levert og kan ikke endres');
++    const endring = validerOnske(req.body);
++    const listeId = req.body.listeId === undefined ? onske.liste_id : validerId(req.body.listeId);
++    utfor('UPDATE onsker SET tittel = ?, lenke = ?, prioritet = ?, liste_id = ? WHERE id = ?', [
++      endring.tittel,
++      endring.lenke,
++      endring.prioritet,
++      listeId,
++      onske.id,
++    ]);
++    res.json({ id: onske.id, listeId });
++  } catch (e) {
++    next(e);
++  }
++});
++
+ onskeRuter.patch('/:onskeId/levert', (req, res, next) => {
+   try {
+     if (req.bruker.rolle !== 'verksmester') throw lagFeil(403, 'Bare verksmesteren kan merke ønsker som levert');
+diff --git a/test/onsker.test.js b/test/onsker.test.js
+index 66b6823..0ffe0c6 100644
+--- a/test/onsker.test.js
++++ b/test/onsker.test.js
+@@ -21,6 +21,10 @@ before(() => {
+     1, 10, 'Testbarn', '2018-12-24', 'Testveien 1', '0001',
+   ]);
+   utfor('INSERT INTO lister (id, barn_id, ar) VALUES (?, ?, ?)', [1, 1, 2026]);
++  utfor('INSERT INTO barn (id, foresatt_id, fornavn, fodselsdato, adresse, postnummer) VALUES (?, ?, ?, ?, ?, ?)', [
++    2, 10, 'Lillesøster', '2021-06-15', 'Testveien 1', '0001',
++  ]);
++  utfor('INSERT INTO lister (id, barn_id, ar) VALUES (?, ?, ?)', [2, 2, 2026]);
+   server = app.listen(0);
+   base = `http://localhost:${server.address().port}`;
+ });
+@@ -52,3 +56,25 @@ test('uten innlogging gir 401', async () => {
+   const svar = await kall('GET', '/onsker/lister/1');
+   assert.equal(svar.status, 401);
+ });
++
++test('foresatt kan endre et ønske', async () => {
++  const nytt = await kall('POST', '/onsker/lister/1', FORESATT, { tittel: 'Sparkesykkel', prioritet: 2 });
++  const { id } = await nytt.json();
++  const svar = await kall('PATCH', `/onsker/${id}`, FORESATT, {
++    tittel: 'Sparkesykkel, blå',
++    prioritet: 2,
++    lenke: 'https://butikk.example/sparkesykkel',
++  });
++  assert.equal(svar.status, 200);
++});
++
++test('foresatt kan flytte ønsket til listen til et søsken', async () => {
++  const svar = await kall('PATCH', '/onsker/1', FORESATT, { tittel: 'Akebrett', prioritet: 1, listeId: 2 });
++  assert.equal(svar.status, 200);
++  assert.equal((await svar.json()).listeId, 2);
++});
++
++test('andre foresatte kan ikke endre ønsket', async () => {
++  const svar = await kall('PATCH', '/onsker/1', ANNEN_FORESATT, { tittel: 'Kull' });
++  assert.equal(svar.status, 403);
++});
