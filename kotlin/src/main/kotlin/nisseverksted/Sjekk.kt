@@ -41,7 +41,7 @@ private fun forklar(e: Exception): String = when (e) {
     is UnauthorizedException -> "Nøkkelen ble avvist (401). Sjekk at hele nøkkelen er limt inn i .env, uten mellomrom eller anførselstegn."
     is PermissionDeniedException -> "Nøkkelen har ikke tilgang (403): ${e.message}"
     is NotFoundException -> "Fant ikke modellen «$MODELL» (404). Sett MODELL i .env til en modell nøkkelen har tilgang til."
-    is RateLimitException -> "For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til Nisserådet."
+    is RateLimitException -> "For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til arrangørene."
     is AnthropicIoException -> "Kom ikke fram til $adresse. Sjekk nettet, VPN og eventuell proxy."
     is AnthropicServiceException -> "API-et svarte ${e.statusCode()}: ${e.message}"
     else -> e.message ?: e.toString()

@@ -56,7 +56,7 @@ func forklar(err error) string {
 		case 404:
 			return "Fant ikke modellen «" + agent.Modell + "» (404). Sett MODELL i .env til en modell nøkkelen har tilgang til."
 		case 429:
-			return "For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til Nisserådet."
+			return "For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til arrangørene."
 		}
 		return fmt.Sprintf("API-et svarte %d: %s", apiFeil.StatusCode, apiFeil.Error())
 	}

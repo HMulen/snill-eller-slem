@@ -49,7 +49,7 @@ public final class Sjekk {
             return "Fant ikke modellen «" + Agent.MODELL + "» (404). Sett MODELL i .env til en modell nøkkelen har tilgang til.";
         }
         if (e instanceof RateLimitException) {
-            return "For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til Nisserådet.";
+            return "For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til arrangørene.";
         }
         if (e instanceof AnthropicIoException) {
             return "Kom ikke fram til " + ADRESSE + ". Sjekk nettet, VPN og eventuell proxy.";

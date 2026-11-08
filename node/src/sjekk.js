@@ -1,5 +1,5 @@
 // npm run sjekk: ett kort kall som viser at nøkkelen og modellen virker,
-// eller sier hva som er galt. Kjør den før 16:15, ikke etter.
+// eller sier hva som er galt. Kjør den før start, ikke etter.
 import Anthropic from '@anthropic-ai/sdk';
 import { MODELL, hentKlient } from './agent.js';
 
@@ -32,7 +32,7 @@ function forklar(e) {
     return `Fant ikke modellen «${MODELL}» (404). Sett MODELL i .env til en modell nøkkelen har tilgang til.`;
   }
   if (e instanceof Anthropic.RateLimitError) {
-    return 'For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til Nisserådet.';
+    return 'For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til arrangørene.';
   }
   if (e instanceof Anthropic.APIConnectionError) {
     return `Kom ikke fram til ${adresse}. Sjekk nettet, VPN og eventuell proxy.`;

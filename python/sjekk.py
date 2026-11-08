@@ -1,5 +1,5 @@
 """python -m sjekk: ett kort kall som viser at nøkkelen og modellen virker,
-eller sier hva som er galt. Kjør den før 16:15, ikke etter.
+eller sier hva som er galt. Kjør den før start, ikke etter.
 """
 
 import os
@@ -20,7 +20,7 @@ def forklar(e: Exception) -> str:
     if isinstance(e, anthropic.NotFoundError):
         return f"Fant ikke modellen «{MODELL}» (404). Sett MODELL i .env til en modell nøkkelen har tilgang til."
     if isinstance(e, anthropic.RateLimitError):
-        return "For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til Nisserådet."
+        return "For mange kall eller kostnadstaket er nådd (429). Vent litt, eller si fra til arrangørene."
     if isinstance(e, anthropic.APIConnectionError):
         return f"Kom ikke fram til {adresse}. Sjekk nettet, VPN og eventuell proxy."
     if isinstance(e, anthropic.APIStatusError):
