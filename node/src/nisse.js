@@ -39,5 +39,7 @@ export function nisse(verktøynavn, beskrivelse, oppsett) {
           return svar.tekst || `[${oppsett.navn} svarte ikke med tekst]`;
         }
       : null,
+    // Navnet på nissen. Da viser verkstedvisningen et oppdrag, ikke et verktøykall.
+    nisse: oppsett.navn,
   };
 }

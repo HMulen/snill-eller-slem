@@ -11,6 +11,9 @@ import com.anthropic.models.messages.Tool
  * kjør får argumentene fra modellen og returnerer en String, eller noe som blir
  * JSON (Map, List, tall). Kaster den en exception, får modellen feilmeldingen
  * tilbake og kan prøve igjen.
+ *
+ * nisse er navnet på nissen når verktøyet er en nisse (se nisse()), ellers null.
+ * Da viser verkstedvisningen et oppdrag i stedet for et verktøykall.
  */
 class Verktoy(
     val navn: String,
@@ -18,6 +21,10 @@ class Verktoy(
     val skjema: String,
     val kjør: ((Inndata) -> Any?)? = null,
 ) {
+    /** Navnet på nissen når verktøyet er en nisse. Settes av nisse(). */
+    var nisse: String? = null
+        internal set
+
     init {
         Json.fraTekst<Any?>(skjema) // Feil i skjemaet skal synes med en gang, ikke midt i kjøringen.
     }

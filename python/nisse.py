@@ -44,4 +44,6 @@ def nisse(verktøynavn, beskrivelse, *, navn, system, verktøy, ikon="🧝"):
             },
         },
         "kjør": kjør if system else None,
+        # Navnet på nissen. Da viser verkstedvisningen et oppdrag, ikke et verktøykall.
+        "nisse": navn,
     }

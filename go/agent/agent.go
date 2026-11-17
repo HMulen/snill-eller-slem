@@ -37,15 +37,25 @@ var maxIterasjoner = func() int {
 // nisser er nivå 2. Dypere enn det blir det fort nisser som kaller hverandre i ring.
 const maxDybde = 2
 
-// Nivået følger med i context, så nissene får riktig innrykk i loggen uten at
-// hvert verktøy må sende det videre. Det virker også når nissene kjører samtidig.
+// Nivået og hvem som ga oppdraget følger med i context, så nissene får riktig
+// innrykk i loggen uten at hvert verktøy må sende det videre. Det virker også
+// når nissene kjører samtidig.
 type dybdeNokkel struct{}
+type forelderNokkel struct{}
 
 func dybde(ctx context.Context) int {
 	if d, ok := ctx.Value(dybdeNokkel{}).(int); ok {
 		return d
 	}
 	return -1
+}
+
+// forelder er navnet på agenten som ga oppdraget, eller nil for verksmesteren.
+func forelder(ctx context.Context) any {
+	if f, ok := ctx.Value(forelderNokkel{}).(string); ok {
+		return f
+	}
+	return nil
 }
 
 // Forbruk er tokenforbruket for hele kjøringen, alle agentene til sammen.
@@ -100,25 +110,50 @@ func HentKlient() (*anthropic.Client, error) {
 // startes med context.Background(), nissene får ctx fra verktøyet.
 func KjorAgent(ctx context.Context, oppsett Oppsett, oppgave string) (Svar, error) {
 	nivå := dybde(ctx) + 1
+	fra := forelder(ctx)
 	navn := oppsett.Navn
 	if navn == "" {
 		navn = "agent"
 	}
-	if nivå > maxDybde {
-		return Svar{}, fmt.Errorf("%s er for dypt nede (nivå %d, maks %d). La verksmesteren fordele jobben i stedet.", navn, nivå, maxDybde)
-	}
-	svar, err := løkke(ctx, oppsett, navn, oppgave, nivå)
-	if nivå == 0 {
-		fmt.Println(grå(fmt.Sprintf("\n🎄 %d kall til modellen, %s tokens inn, %s ut", Forbruk.Kall.Load(), tusen(Forbruk.Inn.Load()), tusen(Forbruk.Ut.Load()))))
-	}
-	return svar, err
-}
-
-func løkke(ctx context.Context, oppsett Oppsett, navn, oppgave string, nivå int) (Svar, error) {
 	ikon := oppsett.Ikon
 	if ikon == "" {
 		ikon = "🤖"
 	}
+	if nivå == 0 {
+		nyHendelsesfil()
+	}
+	// Krasjet agenten, skal visningen likevel få vite at den er ferdig.
+	ferdigMedFeil := func(err error) {
+		if nivå == 0 {
+			hendelse("ferdig", "agent", navn, "tekst", kutt(err.Error(), 600), "stoppet", "feil",
+				"kall", int(Forbruk.Kall.Load()), "inn", int(Forbruk.Inn.Load()), "ut", int(Forbruk.Ut.Load()))
+		} else {
+			hendelse("svar", "agent", navn, "til", fra, "tekst", kutt(err.Error(), 300), "stoppet", "feil")
+		}
+	}
+	if nivå > maxDybde {
+		err := fmt.Errorf("%s er for dypt nede (nivå %d, maks %d). La verksmesteren fordele jobben i stedet.", navn, nivå, maxDybde)
+		ferdigMedFeil(err)
+		return Svar{}, err
+	}
+	hendelse("start", "agent", navn, "ikon", ikon, "niva", nivå, "forelder", fra, "tekst", kutt(oppgave, 300))
+	svar, err := løkke(ctx, oppsett, navn, ikon, oppgave, nivå)
+	if nivå == 0 {
+		fmt.Println(grå(fmt.Sprintf("\n🎄 %d kall til modellen, %s tokens inn, %s ut", Forbruk.Kall.Load(), tusen(Forbruk.Inn.Load()), tusen(Forbruk.Ut.Load()))))
+	}
+	switch {
+	case err != nil:
+		ferdigMedFeil(err)
+	case nivå == 0:
+		hendelse("ferdig", "agent", navn, "tekst", kutt(svar.Tekst, 600), "stoppet", tekstEllerNull(svar.Stoppet),
+			"kall", int(Forbruk.Kall.Load()), "inn", int(Forbruk.Inn.Load()), "ut", int(Forbruk.Ut.Load()))
+	default:
+		hendelse("svar", "agent", navn, "til", fra, "tekst", kutt(svar.Tekst, 300), "stoppet", tekstEllerNull(svar.Stoppet))
+	}
+	return svar, err
+}
+
+func løkke(ctx context.Context, oppsett Oppsett, navn, ikon, oppgave string, nivå int) (Svar, error) {
 	logg := lagLogg(navn, ikon, nivå)
 
 	// Bare verktøy med en kjør-funksjon sendes til modellen. Stubbene blir med
@@ -163,9 +198,11 @@ func løkke(ctx context.Context, oppsett Oppsett, navn, oppgave string, nivå in
 		}
 
 		messages = append(messages, svar.ToParam())
+		inn := svar.Usage.InputTokens + svar.Usage.CacheCreationInputTokens + svar.Usage.CacheReadInputTokens
 		Forbruk.Kall.Add(1)
-		Forbruk.Inn.Add(svar.Usage.InputTokens + svar.Usage.CacheCreationInputTokens + svar.Usage.CacheReadInputTokens)
+		Forbruk.Inn.Add(inn)
 		Forbruk.Ut.Add(svar.Usage.OutputTokens)
+		hendelse("tenker", "agent", navn, "runde", runde, "inn", int(inn), "ut", int(svar.Usage.OutputTokens))
 
 		var tekster []string
 		for _, b := range svar.Content {
@@ -219,8 +256,8 @@ func løkke(ctx context.Context, oppsett Oppsett, navn, oppgave string, nivå in
 				inn = NyObj()
 			}
 			logg.skriv(oransje("→ "+kall.Name)+grå(" "+kort(Kompakt(inn), 200)), nil)
-			nissensCtx := context.WithValue(ctx, dybdeNokkel{}, nivå)
-			resultater = append(resultater, kjørVerktøy(nissensCtx, etterNavn, navnene, kall, inn, logg))
+			nissensCtx := context.WithValue(context.WithValue(ctx, dybdeNokkel{}, nivå), forelderNokkel{}, navn)
+			resultater = append(resultater, kjørVerktøy(nissensCtx, etterNavn, navnene, kall, inn, logg, navn))
 		}
 		messages = append(messages, anthropic.NewUserMessage(resultater...))
 	}
@@ -229,12 +266,24 @@ func løkke(ctx context.Context, oppsett Oppsett, navn, oppgave string, nivå in
 	return Svar{sisteTekst, "max_iterasjoner", maxIterasjoner}, nil
 }
 
-func kjørVerktøy(ctx context.Context, etterNavn map[string]Verktoy, navnene []string, kall anthropic.ToolUseBlock, inn *Obj, logg logger) anthropic.ContentBlockParamUnion {
+// agent er den som kaller verktøyet. Er verktøyet en nisse, blir det et oppdrag
+// i hendelsesfilen. Nissen skriver selv når den starter og svarer.
+func kjørVerktøy(ctx context.Context, etterNavn map[string]Verktoy, navnene []string, kall anthropic.ToolUseBlock, inn *Obj, logg logger, agent string) anthropic.ContentBlockParamUnion {
+	verktøyHendelse := func(feil bool) {
+		hendelse("verktoy", "agent", agent, "verktoy", kall.Name, "input", kutt(Kompakt(inn), 200), "feil", feil)
+	}
 	v, finnes := etterNavn[kall.Name]
 	if !finnes {
+		verktøyHendelse(true)
 		return feil(kall, fmt.Sprintf("Ukjent verktøy «%s». Gyldige: %s", kall.Name, strings.Join(navnene, ", ")), logg)
 	}
+	if v.nisse != "" {
+		hendelse("oppdrag", "agent", agent, "til", v.nisse, "verktoy", kall.Name, "tekst", kutt(inn.Tekst("oppdrag"), 300))
+	}
 	resultat, err := kjørTrygt(ctx, v, inn)
+	if v.nisse == "" {
+		verktøyHendelse(err != nil)
+	}
 	if err != nil {
 		// Modellen får feilen tilbake og kan prøve på nytt.
 		return feil(kall, err.Error(), logg)

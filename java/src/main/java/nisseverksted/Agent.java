@@ -38,15 +38,16 @@ public final class Agent {
     // nisser er nivå 2. Dypere enn det blir det fort nisser som kaller hverandre i ring.
     static final int MAX_DYBDE = 2;
 
-    // Holder rede på hvor dypt vi er, så nissene får riktig innrykk i loggen
-    // uten at hvert verktøy må sende det videre. Arves av nye tråder, så det
-    // virker også når nissene kjører samtidig.
+    // Holder rede på hvor dypt vi er og hvem som ga oppdraget, så nissene får
+    // riktig innrykk i loggen uten at hvert verktøy må sende det videre. Arves av
+    // nye tråder, så det virker også når nissene kjører samtidig.
     private static final InheritableThreadLocal<Integer> DYBDE = new InheritableThreadLocal<>() {
         @Override
         protected Integer initialValue() {
             return -1;
         }
     };
+    private static final InheritableThreadLocal<String> FORELDER = new InheritableThreadLocal<>();
 
     /**
      * Tokenforbruket for hele kjøringen, alle agentene til sammen. Skrives ut når
@@ -81,19 +82,39 @@ public final class Agent {
 
     public static Svar kjørAgent(Oppsett oppsett, String oppgave) {
         int nivå = DYBDE.get() + 1;
+        String forelder = FORELDER.get();
         String navn = oppsett.navn() != null ? oppsett.navn() : "agent";
-        if (nivå > MAX_DYBDE) {
-            throw new IllegalStateException(navn + " er for dypt nede (nivå " + nivå + ", maks " + MAX_DYBDE + "). La verksmesteren fordele jobben i stedet.");
+        String ikon = oppsett.ikon() != null ? oppsett.ikon() : "🤖";
+        if (nivå == 0) Hendelser.nyFil();
+        try {
+            if (nivå > MAX_DYBDE) {
+                throw new IllegalStateException(navn + " er for dypt nede (nivå " + nivå + ", maks " + MAX_DYBDE + "). La verksmesteren fordele jobben i stedet.");
+            }
+            Hendelser.skriv("start", "agent", navn, "ikon", ikon, "niva", nivå, "forelder", forelder, "tekst", Hendelser.kutt(oppgave, 300));
+            Svar svar = løkke(oppsett, navn, ikon, oppgave, nivå, forelder);
+            if (nivå == 0) {
+                System.out.println(grå("\n🎄 " + forbruk.kall.get() + " kall til modellen, " + tall(forbruk.inn.get()) + " tokens inn, " + tall(forbruk.ut.get()) + " ut"));
+                Hendelser.skriv("ferdig", "agent", navn, "tekst", Hendelser.kutt(svar.tekst(), 600), "stoppet", svar.stoppet(),
+                        "kall", forbruk.kall.get(), "inn", forbruk.inn.get(), "ut", forbruk.ut.get());
+            } else {
+                Hendelser.skriv("svar", "agent", navn, "til", forelder, "tekst", Hendelser.kutt(svar.tekst(), 300), "stoppet", svar.stoppet());
+            }
+            return svar;
+        } catch (RuntimeException e) {
+            // Krasjet agenten, skal visningen likevel få vite at den er ferdig.
+            String melding = e.getMessage() != null ? e.getMessage() : e.toString();
+            if (nivå == 0) {
+                Hendelser.skriv("ferdig", "agent", navn, "tekst", Hendelser.kutt(melding, 600), "stoppet", "feil",
+                        "kall", forbruk.kall.get(), "inn", forbruk.inn.get(), "ut", forbruk.ut.get());
+            } else {
+                Hendelser.skriv("svar", "agent", navn, "til", forelder, "tekst", Hendelser.kutt(melding, 300), "stoppet", "feil");
+            }
+            throw e;
         }
-        Svar svar = løkke(oppsett, navn, oppgave, nivå);
-        if (nivå == 0) {
-            System.out.println(grå("\n🎄 " + forbruk.kall.get() + " kall til modellen, " + tall(forbruk.inn.get()) + " tokens inn, " + tall(forbruk.ut.get()) + " ut"));
-        }
-        return svar;
     }
 
-    private static Svar løkke(Oppsett oppsett, String navn, String oppgave, int nivå) {
-        Logg logg = new Logg(navn, oppsett.ikon() != null ? oppsett.ikon() : "🤖", nivå);
+    private static Svar løkke(Oppsett oppsett, String navn, String ikon, String oppgave, int nivå, String forelder) {
+        Logg logg = new Logg(navn, ikon, nivå);
 
         // Bare verktøy med en kjør-funksjon sendes til modellen. Stubbene blir med
         // av seg selv når dere implementerer dem.
@@ -117,11 +138,13 @@ public final class Agent {
             Message svar = hentKlient().messages().create(params.build());
 
             messages.add(svar.toParam());
-            forbruk.kall.incrementAndGet();
-            forbruk.inn.addAndGet(svar.usage().inputTokens()
+            long inn = svar.usage().inputTokens()
                     + svar.usage().cacheCreationInputTokens().orElse(0L)
-                    + svar.usage().cacheReadInputTokens().orElse(0L));
+                    + svar.usage().cacheReadInputTokens().orElse(0L);
+            forbruk.kall.incrementAndGet();
+            forbruk.inn.addAndGet(inn);
             forbruk.ut.addAndGet(svar.usage().outputTokens());
+            Hendelser.skriv("tenker", "agent", navn, "runde", runde, "inn", inn, "ut", svar.usage().outputTokens());
 
             String stopp = svar.stopReason().map(Object::toString).orElse("");
             String tekst = svar.content().stream()
@@ -164,10 +187,12 @@ public final class Agent {
                 Map<String, Object> input = kall._input().convert(Map.class);
                 logg.skriv(oransje("→ " + kall.name()) + grå(" " + kort(Json.kompakt(input), 200)));
                 DYBDE.set(nivå);
+                FORELDER.set(navn);
                 try {
-                    resultater.add(kjørVerktøy(etterNavn, kall, input, logg));
+                    resultater.add(kjørVerktøy(etterNavn, kall, input, logg, navn));
                 } finally {
                     DYBDE.set(nivå - 1);
+                    FORELDER.set(forelder);
                 }
             }
             messages.add(MessageParam.ofUserOfContentBlockParams(resultater));
@@ -177,18 +202,28 @@ public final class Agent {
         return new Svar(sisteTekst, "max_iterasjoner", MAX_ITERASJONER);
     }
 
-    private static ContentBlockParam kjørVerktøy(Map<String, Verktoy> etterNavn, ToolUseBlock kall, Map<String, Object> input, Logg logg) {
+    // agent er den som kaller verktøyet. Er verktøyet en nisse, blir det et oppdrag
+    // i hendelsesfilen. Nissen skriver selv når den starter og svarer.
+    private static ContentBlockParam kjørVerktøy(Map<String, Verktoy> etterNavn, ToolUseBlock kall, Map<String, Object> input, Logg logg, String agent) {
         Verktoy v = etterNavn.get(kall.name());
+        String inndata = Hendelser.kutt(Json.kompakt(input), 200);
         if (v == null) {
+            Hendelser.skriv("verktoy", "agent", agent, "verktoy", kall.name(), "input", inndata, "feil", true);
             return feil(kall, "Ukjent verktøy «" + kall.name() + "». Gyldige: " + String.join(", ", etterNavn.keySet()), logg);
+        }
+        if (v.nisse() != null) {
+            String oppdrag = input.get("oppdrag") instanceof String s ? s : "";
+            Hendelser.skriv("oppdrag", "agent", agent, "til", v.nisse(), "verktoy", kall.name(), "tekst", Hendelser.kutt(oppdrag, 300));
         }
         try {
             Object resultat = v.kjør().kjør(new Inndata(input));
             String tekst = resultat instanceof String s ? s : Json.pent(resultat);
+            if (v.nisse() == null) Hendelser.skriv("verktoy", "agent", agent, "verktoy", kall.name(), "input", inndata, "feil", false);
             logg.skriv("  ✓ " + kall.name() + ": " + tekst.length() + " tegn tilbake", Agent::grønn);
             return ContentBlockParam.ofToolResult(ToolResultBlockParam.builder().toolUseId(kall.id()).content(tekst).build());
         } catch (Exception e) {
             // Modellen får feilen tilbake og kan prøve på nytt.
+            if (v.nisse() == null) Hendelser.skriv("verktoy", "agent", agent, "verktoy", kall.name(), "input", inndata, "feil", true);
             return feil(kall, e.getMessage() != null ? e.getMessage() : e.toString(), logg);
         }
     }

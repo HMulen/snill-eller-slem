@@ -41,6 +41,6 @@ public final class Nisse {
             }
             return tekst != null ? tekst : "[" + oppsett.navn() + " svarte ikke med tekst]";
         };
-        return new Verktoy(verktøynavn, beskrivelse, SKJEMA, oppsett.system() != null ? kjør : null);
+        return new Verktoy(verktøynavn, beskrivelse, SKJEMA, oppsett.system() != null ? kjør : null, oppsett.navn());
     }
 }

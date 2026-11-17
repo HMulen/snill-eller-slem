@@ -30,7 +30,7 @@ const nisseSkjema = `{
 // nissen en stub, og da sendes den ikke til modellen, akkurat som verktøy med
 // Kjor == nil.
 func Nisse(verktøynavn, beskrivelse string, oppsett Oppsett) Verktoy {
-	v := Verktoy{Navn: verktøynavn, Beskrivelse: beskrivelse, Skjema: nisseSkjema}
+	v := Verktoy{Navn: verktøynavn, Beskrivelse: beskrivelse, Skjema: nisseSkjema, nisse: oppsett.Navn}
 	if oppsett.System == "" {
 		return v
 	}

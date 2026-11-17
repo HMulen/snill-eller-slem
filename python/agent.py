@@ -12,6 +12,8 @@ from pathlib import Path
 
 import anthropic
 
+from hendelser import hendelse, kutt, ny_hendelsesfil
+
 
 def _les_env(fil: Path) -> None:
     """Leser .env uten ekstra pakker. Det som alt står i miljøet, vinner."""
@@ -38,9 +40,10 @@ MAX_ITERASJONER = int(os.environ.get("MAX_ITERASJONER", "10"))
 # nisser er nivå 2. Dypere enn det blir det fort nisser som kaller hverandre i ring.
 MAX_DYBDE = 2
 
-# Holder rede på hvor dypt vi er, så nissene får riktig innrykk i loggen
-# uten at hvert verktøy må sende det videre.
+# Holder rede på hvor dypt vi er og hvem som ga oppdraget, så nissene får
+# riktig innrykk i loggen uten at hvert verktøy må sende det videre.
 _dybde: ContextVar[int] = ContextVar("dybde", default=-1)
+_forelder: ContextVar[str | None] = ContextVar("forelder", default=None)
 
 # Tokenforbruket for hele kjøringen, alle agentene til sammen. Skrives ut når
 # verksmesteren er ferdig, så dere ser hva flere nisser koster.
@@ -67,12 +70,27 @@ class Svar:
 
 def kjør_agent(*, system, oppgave, verktøy=(), navn="agent", ikon="🤖") -> Svar:
     nivå = _dybde.get() + 1
-    if nivå > MAX_DYBDE:
-        raise RuntimeError(f"{navn} er for dypt nede (nivå {nivå}, maks {MAX_DYBDE}). La verksmesteren fordele jobben i stedet.")
-    svar = _løkke(system, oppgave, verktøy, navn, ikon, nivå)
+    forelder = _forelder.get()
     if nivå == 0:
-        print(_grå(f"\n🎄 {forbruk['kall']} kall til modellen, {_tall(forbruk['inn'])} tokens inn, {_tall(forbruk['ut'])} ut"), flush=True)
-    return svar
+        ny_hendelsesfil()
+    try:
+        if nivå > MAX_DYBDE:
+            raise RuntimeError(f"{navn} er for dypt nede (nivå {nivå}, maks {MAX_DYBDE}). La verksmesteren fordele jobben i stedet.")
+        hendelse("start", agent=navn, ikon=ikon, niva=nivå, forelder=forelder, tekst=kutt(oppgave, 300))
+        svar = _løkke(system, oppgave, verktøy, navn, ikon, nivå)
+        if nivå == 0:
+            print(_grå(f"\n🎄 {forbruk['kall']} kall til modellen, {_tall(forbruk['inn'])} tokens inn, {_tall(forbruk['ut'])} ut"), flush=True)
+            hendelse("ferdig", agent=navn, tekst=kutt(svar.tekst, 600), stoppet=svar.stoppet, **forbruk)
+        else:
+            hendelse("svar", agent=navn, til=forelder, tekst=kutt(svar.tekst, 300), stoppet=svar.stoppet)
+        return svar
+    except Exception as e:
+        # Krasjet agenten, skal visningen likevel få vite at den er ferdig.
+        if nivå == 0:
+            hendelse("ferdig", agent=navn, tekst=kutt(e, 600), stoppet="feil", **forbruk)
+        else:
+            hendelse("svar", agent=navn, til=forelder, tekst=kutt(e, 300), stoppet="feil")
+        raise
 
 
 def _løkke(system, oppgave, verktøy, navn, ikon, nivå) -> Svar:
@@ -100,9 +118,11 @@ def _løkke(system, oppgave, verktøy, navn, ikon, nivå) -> Svar:
 
         messages.append({"role": "assistant", "content": svar.content})
         bruk = svar.usage
+        inn = bruk.input_tokens + (getattr(bruk, "cache_creation_input_tokens", None) or 0) + (getattr(bruk, "cache_read_input_tokens", None) or 0)
         forbruk["kall"] += 1
-        forbruk["inn"] += bruk.input_tokens + (getattr(bruk, "cache_creation_input_tokens", None) or 0) + (getattr(bruk, "cache_read_input_tokens", None) or 0)
+        forbruk["inn"] += inn
         forbruk["ut"] += bruk.output_tokens
+        hendelse("tenker", agent=navn, runde=runde, inn=inn, ut=bruk.output_tokens)
 
         tekst = "\n".join(b.text for b in svar.content if b.type == "text").strip()
         if tekst:
@@ -131,9 +151,11 @@ def _løkke(system, oppgave, verktøy, navn, ikon, nivå) -> Svar:
         for kall in (b for b in svar.content if b.type == "tool_use"):
             logg(_oransje(f"→ {kall.name}") + _grå(f" {_kort(json.dumps(kall.input, ensure_ascii=False), 200)}"))
             token = _dybde.set(nivå)
+            forelder_token = _forelder.set(navn)
             try:
-                resultater.append(_kjør_verktøy(etter_navn, kall, logg))
+                resultater.append(_kjør_verktøy(etter_navn, kall, logg, navn))
             finally:
+                _forelder.reset(forelder_token)
                 _dybde.reset(token)
         messages.append({"role": "user", "content": resultater})
 
@@ -141,16 +163,32 @@ def _løkke(system, oppgave, verktøy, navn, ikon, nivå) -> Svar:
     return Svar(siste_tekst, "max_iterasjoner", MAX_ITERASJONER)
 
 
-def _kjør_verktøy(etter_navn, kall, logg):
+def _kjør_verktøy(etter_navn, kall, logg, agent):
+    """agent er den som kaller verktøyet. Er verktøyet en nisse, blir det et oppdrag
+    i hendelsesfilen. Nissen skriver selv når den starter og svarer."""
     v = etter_navn.get(kall.name)
+
+    def verktøy_hendelse(feil):
+        inndata = json.dumps(kall.input, ensure_ascii=False, separators=(",", ":"))
+        hendelse("verktoy", agent=agent, verktoy=kall.name, input=kutt(inndata, 200), feil=feil)
+
     if v is None:
+        verktøy_hendelse(True)
         return _feil(kall, f"Ukjent verktøy «{kall.name}». Gyldige: {', '.join(etter_navn)}", logg)
+    nisse = v.get("nisse")
+    if nisse:
+        oppdrag = kall.input.get("oppdrag") if isinstance(kall.input, dict) else None
+        hendelse("oppdrag", agent=agent, til=nisse, verktoy=kall.name, tekst=kutt(oppdrag if isinstance(oppdrag, str) else "", 300))
     try:
         resultat = _kall(v["kjør"], kall.input)
         tekst = resultat if isinstance(resultat, str) else json.dumps(resultat, ensure_ascii=False, indent=2)
+        if not nisse:
+            verktøy_hendelse(False)
         logg(f"  ✓ {kall.name}: {len(tekst)} tegn tilbake", _grønn)
         return {"type": "tool_result", "tool_use_id": kall.id, "content": tekst}
     except Exception as e:  # Modellen får feilen tilbake og kan prøve på nytt.
+        if not nisse:
+            verktøy_hendelse(True)
         return _feil(kall, str(e), logg)
 
 

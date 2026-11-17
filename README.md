@@ -46,6 +46,18 @@ go run . "PR #213 har kommet inn. Er den snill eller slem?"
 
 Node 20.12 eller nyere, Python 3.10 eller nyere, JDK 21 eller nyere for Java og Kotlin (`./gradlew` laster ned Gradle selv), eller Go 1.24 eller nyere. Alle fem har samme navn på alt og leser de samme dataene, så et team kan ha nisser i hvert sitt språk.
 
+## Hendelsesloggen
+
+Agentløkken skriver hver hendelse fra siste kjøring til `logg/verksted.js`, én linje per hendelse:
+hvem som starter, tenker (med tokens), bruker et verktøy, gir en nisse et oppdrag og får svar. Bruk den
+hvis dere vil lage noe eget, eller la den ligge. Formatet:
+
+```js
+verksted({"n":4,"ms":5,"type":"oppdrag","agent":"verksmesteren","til":"lagernissen","verktoy":"spor_lagernissen","tekst":"..."});
+```
+
+Typene er `start`, `tenker`, `verktoy`, `oppdrag`, `svar` og `ferdig`. `VERKSTED_LOGG=0` i `.env` slår den av.
+
 ## Hva ligger her
 
 ```
@@ -63,6 +75,7 @@ python/                  det samme i Python
 java/                    det samme i Java, i src/main/java/nisseverksted/ (Verksted, Verktoyene, Agent, Nisse ...)
 kotlin/                  det samme i Kotlin, i src/main/kotlin/nisseverksted/
 go/                      det samme i Go: verksted.go, verktoyene.go, og agent/ med løkken
+logg/verksted.js         hendelsene fra siste kjøring, som verkstedvisningen leser (ikke i git)
 ```
 
 Koden i `data/repo/` kjøres ikke. Den er der for å leses. `les_pr` og `les_diff` tar `pr` (nummeret), og uten det får de #212.

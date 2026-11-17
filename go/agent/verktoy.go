@@ -20,6 +20,10 @@ type Verktoy struct {
 	Beskrivelse string
 	Skjema      string
 	Kjor        func(ctx context.Context, inn Inndata) (any, error)
+
+	// Navnet på nissen når verktøyet er en nisse (se Nisse), ellers tom.
+	// Da viser verkstedvisningen et oppdrag i stedet for et verktøykall.
+	nisse string
 }
 
 // IngenArgumenter er skjemaet for et verktøy uten argumenter.

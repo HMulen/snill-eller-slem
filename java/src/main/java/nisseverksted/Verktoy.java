@@ -13,8 +13,11 @@ import java.util.Map;
  * kjør får argumentene fra modellen og returnerer en String, eller noe som blir
  * JSON (Map, List, tall). Kaster den en exception, får modellen feilmeldingen
  * tilbake og kan prøve igjen.
+ *
+ * nisse er navnet på nissen når verktøyet er en nisse (se Nisse.nisse), ellers
+ * null. Da viser verkstedvisningen et oppdrag i stedet for et verktøykall.
  */
-public record Verktoy(String navn, String beskrivelse, String skjema, Kjor kjør) {
+public record Verktoy(String navn, String beskrivelse, String skjema, Kjor kjør, String nisse) {
 
     @FunctionalInterface
     public interface Kjor {
@@ -27,6 +30,11 @@ public record Verktoy(String navn, String beskrivelse, String skjema, Kjor kjør
 
     public Verktoy {
         Json.fraTekst(skjema); // Feil i skjemaet skal synes med en gang, ikke midt i kjøringen.
+    }
+
+    /** Et vanlig verktøy, ikke en nisse. */
+    public Verktoy(String navn, String beskrivelse, String skjema, Kjor kjør) {
+        this(navn, beskrivelse, skjema, kjør, null);
     }
 
     /** Slik modellen ser verktøyet. */

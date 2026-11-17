@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import Anthropic from '@anthropic-ai/sdk';
+import { hendelse, kutt, nyHendelsesfil } from './hendelser.js';
 
 // .env ligger i roten av repoet, felles for node/ og python/.
 try {
@@ -22,8 +23,8 @@ const MAX_ITERASJONER = Number(process.env.MAX_ITERASJONER ?? 10);
 // nisser er nivå 2. Dypere enn det blir det fort nisser som kaller hverandre i ring.
 const MAX_DYBDE = 2;
 
-// Holder rede på hvor dypt vi er, så nissene får riktig innrykk i loggen
-// uten at hvert verktøy må sende det videre.
+// Holder rede på hvor dypt vi er og hvem som ga oppdraget, så nissene får
+// riktig innrykk i loggen uten at hvert verktøy må sende det videre.
 const dybde = new AsyncLocalStorage();
 
 // Tokenforbruket for hele kjøringen, alle agentene til sammen. Skrives ut når
@@ -39,15 +40,29 @@ export function hentKlient() {
 }
 
 export async function kjørAgent(oppsett) {
-  const nivå = (dybde.getStore() ?? -1) + 1;
-  if (nivå > MAX_DYBDE) {
-    throw new Error(`${oppsett.navn} er for dypt nede (nivå ${nivå}, maks ${MAX_DYBDE}). La verksmesteren fordele jobben i stedet.`);
+  const forelder = dybde.getStore();
+  const nivå = (forelder?.nivå ?? -1) + 1;
+  const navn = oppsett.navn ?? 'agent';
+  if (nivå === 0) nyHendelsesfil();
+  try {
+    if (nivå > MAX_DYBDE) {
+      throw new Error(`${oppsett.navn} er for dypt nede (nivå ${nivå}, maks ${MAX_DYBDE}). La verksmesteren fordele jobben i stedet.`);
+    }
+    hendelse('start', { agent: navn, ikon: oppsett.ikon ?? '🤖', niva: nivå, forelder: forelder?.navn ?? null, tekst: kutt(oppsett.oppgave, 300) });
+    const svar = await løkke(oppsett, nivå);
+    if (nivå === 0) {
+      console.log(grå(`\n🎄 ${forbruk.kall} kall til modellen, ${tall(forbruk.inn)} tokens inn, ${tall(forbruk.ut)} ut`));
+      hendelse('ferdig', { agent: navn, tekst: kutt(svar.tekst, 600), stoppet: svar.stoppet, ...forbruk });
+    } else {
+      hendelse('svar', { agent: navn, til: forelder.navn, tekst: kutt(svar.tekst, 300), stoppet: svar.stoppet });
+    }
+    return svar;
+  } catch (e) {
+    // Krasjet agenten, skal visningen likevel få vite at den er ferdig.
+    if (nivå === 0) hendelse('ferdig', { agent: navn, tekst: kutt(e.message, 600), stoppet: 'feil', ...forbruk });
+    else hendelse('svar', { agent: navn, til: forelder.navn, tekst: kutt(e.message, 300), stoppet: 'feil' });
+    throw e;
   }
-  const svar = await løkke(oppsett, nivå);
-  if (nivå === 0) {
-    console.log(grå(`\n🎄 ${forbruk.kall} kall til modellen, ${tall(forbruk.inn)} tokens inn, ${tall(forbruk.ut)} ut`));
-  }
-  return svar;
 }
 
 async function løkke({ navn = 'agent', ikon = '🤖', system, oppgave, verktøy = [] }, nivå) {
@@ -73,9 +88,11 @@ async function løkke({ navn = 'agent', ikon = '🤖', system, oppgave, verktøy
     });
 
     messages.push({ role: 'assistant', content: svar.content });
+    const inn = svar.usage.input_tokens + (svar.usage.cache_creation_input_tokens ?? 0) + (svar.usage.cache_read_input_tokens ?? 0);
     forbruk.kall += 1;
-    forbruk.inn += svar.usage.input_tokens + (svar.usage.cache_creation_input_tokens ?? 0) + (svar.usage.cache_read_input_tokens ?? 0);
+    forbruk.inn += inn;
     forbruk.ut += svar.usage.output_tokens;
+    hendelse('tenker', { agent: navn, runde, inn, ut: svar.usage.output_tokens });
 
     const tekst = svar.content
       .filter((b) => b.type === 'text')
@@ -107,7 +124,7 @@ async function løkke({ navn = 'agent', ikon = '🤖', system, oppgave, verktøy
     const resultater = [];
     for (const k of kall) {
       logg(oransje(`→ ${k.name}`) + grå(` ${kort(JSON.stringify(k.input), 200)}`));
-      resultater.push(await dybde.run(nivå, () => kjørVerktøy(etterNavn, k, logg)));
+      resultater.push(await dybde.run({ nivå, navn }, () => kjørVerktøy(etterNavn, k, logg, navn)));
     }
     messages.push({ role: 'user', content: resultater });
   }
@@ -116,17 +133,28 @@ async function løkke({ navn = 'agent', ikon = '🤖', system, oppgave, verktøy
   return { tekst: sisteTekst, stoppet: 'max_iterasjoner', runder: MAX_ITERASJONER };
 }
 
-async function kjørVerktøy(etterNavn, kall, logg) {
+// agent er den som kaller verktøyet. Er verktøyet en nisse, blir det et oppdrag
+// i hendelsesfilen. Nissen skriver selv når den starter og svarer.
+async function kjørVerktøy(etterNavn, kall, logg, agent) {
   const v = etterNavn.get(kall.name);
+  const verktøyHendelse = (feil) =>
+    hendelse('verktoy', { agent, verktoy: kall.name, input: kutt(JSON.stringify(kall.input), 200), feil });
   if (!v) {
+    verktøyHendelse(true);
     return feil(kall, `Ukjent verktøy «${kall.name}». Gyldige: ${[...etterNavn.keys()].join(', ')}`, logg);
+  }
+  if (v.nisse) {
+    const oppdrag = kall.input?.oppdrag;
+    hendelse('oppdrag', { agent, til: v.nisse, verktoy: kall.name, tekst: kutt(typeof oppdrag === 'string' ? oppdrag : '', 300) });
   }
   try {
     const resultat = await v.kjør(kall.input);
     const tekst = typeof resultat === 'string' ? resultat : JSON.stringify(resultat, null, 2);
+    if (!v.nisse) verktøyHendelse(false);
     logg(`  ✓ ${kall.name}: ${tekst.length} tegn tilbake`, grønn);
     return { type: 'tool_result', tool_use_id: kall.id, content: tekst };
   } catch (e) {
+    if (!v.nisse) verktøyHendelse(true);
     return feil(kall, e.message, logg);
   }
 }

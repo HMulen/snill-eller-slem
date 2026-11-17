@@ -25,12 +25,13 @@ val MAX_ITERASJONER: Int = Miljo.hent("MAX_ITERASJONER", "10").toInt()
 // nisser er nivå 2. Dypere enn det blir det fort nisser som kaller hverandre i ring.
 const val MAX_DYBDE = 2
 
-// Holder rede på hvor dypt vi er, så nissene får riktig innrykk i loggen
-// uten at hvert verktøy må sende det videre. Arves av nye tråder, så det
-// virker også når nissene kjører samtidig.
+// Holder rede på hvor dypt vi er og hvem som ga oppdraget, så nissene får
+// riktig innrykk i loggen uten at hvert verktøy må sende det videre. Arves av
+// nye tråder, så det virker også når nissene kjører samtidig.
 private val dybde = object : InheritableThreadLocal<Int>() {
     override fun initialValue() = -1
 }
+private val forelder = InheritableThreadLocal<String?>()
 
 /**
  * Tokenforbruket for hele kjøringen, alle agentene til sammen. Skrives ut når
@@ -59,17 +60,41 @@ fun hentKlient(): AnthropicClient {
 
 fun kjørAgent(oppsett: Oppsett, oppgave: String): Svar {
     val nivå = dybde.get() + 1
-    if (nivå > MAX_DYBDE) {
-        throw IllegalStateException("${oppsett.navn} er for dypt nede (nivå $nivå, maks $MAX_DYBDE). La verksmesteren fordele jobben i stedet.")
+    val fra = forelder.get()
+    val navn = oppsett.navn
+    if (nivå == 0) Hendelser.nyFil()
+    try {
+        if (nivå > MAX_DYBDE) {
+            throw IllegalStateException("${oppsett.navn} er for dypt nede (nivå $nivå, maks $MAX_DYBDE). La verksmesteren fordele jobben i stedet.")
+        }
+        Hendelser.skriv("start", "agent" to navn, "ikon" to (oppsett.ikon ?: "🤖"), "niva" to nivå, "forelder" to fra, "tekst" to Hendelser.kutt(oppgave, 300))
+        val svar = løkke(oppsett, oppgave, nivå, fra)
+        if (nivå == 0) {
+            println(grå("\n🎄 ${forbruk.kall.get()} kall til modellen, ${tall(forbruk.inn.get())} tokens inn, ${tall(forbruk.ut.get())} ut"))
+            Hendelser.skriv(
+                "ferdig", "agent" to navn, "tekst" to Hendelser.kutt(svar.tekst, 600), "stoppet" to svar.stoppet,
+                "kall" to forbruk.kall.get(), "inn" to forbruk.inn.get(), "ut" to forbruk.ut.get(),
+            )
+        } else {
+            Hendelser.skriv("svar", "agent" to navn, "til" to fra, "tekst" to Hendelser.kutt(svar.tekst, 300), "stoppet" to svar.stoppet)
+        }
+        return svar
+    } catch (e: RuntimeException) {
+        // Krasjet agenten, skal visningen likevel få vite at den er ferdig.
+        val melding = e.message ?: e.toString()
+        if (nivå == 0) {
+            Hendelser.skriv(
+                "ferdig", "agent" to navn, "tekst" to Hendelser.kutt(melding, 600), "stoppet" to "feil",
+                "kall" to forbruk.kall.get(), "inn" to forbruk.inn.get(), "ut" to forbruk.ut.get(),
+            )
+        } else {
+            Hendelser.skriv("svar", "agent" to navn, "til" to fra, "tekst" to Hendelser.kutt(melding, 300), "stoppet" to "feil")
+        }
+        throw e
     }
-    val svar = løkke(oppsett, oppgave, nivå)
-    if (nivå == 0) {
-        println(grå("\n🎄 ${forbruk.kall.get()} kall til modellen, ${tall(forbruk.inn.get())} tokens inn, ${tall(forbruk.ut.get())} ut"))
-    }
-    return svar
 }
 
-private fun løkke(oppsett: Oppsett, oppgave: String, nivå: Int): Svar {
+private fun løkke(oppsett: Oppsett, oppgave: String, nivå: Int, fra: String?): Svar {
     val logg = Logg(oppsett.navn, oppsett.ikon ?: "🤖", nivå)
 
     // Bare verktøy med en kjør-funksjon sendes til modellen. Stubbene blir med
@@ -93,9 +118,11 @@ private fun løkke(oppsett: Oppsett, oppgave: String, nivå: Int): Svar {
 
         messages += svar.toParam()
         val bruk = svar.usage()
+        val inn = bruk.inputTokens() + (bruk.cacheCreationInputTokens().getOrNull() ?: 0) + (bruk.cacheReadInputTokens().getOrNull() ?: 0)
         forbruk.kall.incrementAndGet()
-        forbruk.inn.addAndGet(bruk.inputTokens() + (bruk.cacheCreationInputTokens().getOrNull() ?: 0) + (bruk.cacheReadInputTokens().getOrNull() ?: 0))
+        forbruk.inn.addAndGet(inn)
         forbruk.ut.addAndGet(bruk.outputTokens())
+        Hendelser.skriv("tenker", "agent" to oppsett.navn, "runde" to runde, "inn" to inn, "ut" to bruk.outputTokens())
 
         val stopp = svar.stopReason().getOrNull()?.toString() ?: ""
         val tekst = svar.content().mapNotNull { it.text().getOrNull()?.text() }.joinToString("\n").trim()
@@ -128,10 +155,12 @@ private fun løkke(oppsett: Oppsett, oppgave: String, nivå: Int): Svar {
             val input = kall._input().convert(Map::class.java) as Map<String, Any?>? ?: emptyMap()
             logg.skriv(oransje("→ ${kall.name()}") + grå(" ${kort(Json.kompakt(input), 200)}"))
             dybde.set(nivå)
+            forelder.set(oppsett.navn)
             try {
-                kjørVerktøy(etterNavn, kall, input, logg)
+                kjørVerktøy(etterNavn, kall, input, logg, oppsett.navn)
             } finally {
                 dybde.set(nivå - 1)
+                forelder.set(fra)
             }
         }
         messages += MessageParam.ofUserOfContentBlockParams(resultater)
@@ -141,16 +170,30 @@ private fun løkke(oppsett: Oppsett, oppgave: String, nivå: Int): Svar {
     return Svar(sisteTekst, "max_iterasjoner", MAX_ITERASJONER)
 }
 
-private fun kjørVerktøy(etterNavn: Map<String, Verktoy>, kall: ToolUseBlock, input: Map<String, Any?>, logg: Logg): ContentBlockParam {
+// agent er den som kaller verktøyet. Er verktøyet en nisse, blir det et oppdrag
+// i hendelsesfilen. Nissen skriver selv når den starter og svarer.
+private fun kjørVerktøy(etterNavn: Map<String, Verktoy>, kall: ToolUseBlock, input: Map<String, Any?>, logg: Logg, agent: String): ContentBlockParam {
     val v = etterNavn[kall.name()]
-        ?: return feil(kall, "Ukjent verktøy «${kall.name()}». Gyldige: ${etterNavn.keys.joinToString(", ")}", logg)
+    val verktøyHendelse = { feil: Boolean ->
+        Hendelser.skriv("verktoy", "agent" to agent, "verktoy" to kall.name(), "input" to Hendelser.kutt(Json.kompakt(input), 200), "feil" to feil)
+    }
+    if (v == null) {
+        verktøyHendelse(true)
+        return feil(kall, "Ukjent verktøy «${kall.name()}». Gyldige: ${etterNavn.keys.joinToString(", ")}", logg)
+    }
+    if (v.nisse != null) {
+        val oppdrag = input["oppdrag"] as? String ?: ""
+        Hendelser.skriv("oppdrag", "agent" to agent, "til" to v.nisse, "verktoy" to kall.name(), "tekst" to Hendelser.kutt(oppdrag, 300))
+    }
     return try {
         val resultat = v.kjør!!(Inndata(input))
         val tekst = resultat as? String ?: Json.pent(resultat)
+        if (v.nisse == null) verktøyHendelse(false)
         logg.skriv("  ✓ ${kall.name()}: ${tekst.length} tegn tilbake", ::grønn)
         ContentBlockParam.ofToolResult(ToolResultBlockParam.builder().toolUseId(kall.id()).content(tekst).build())
     } catch (e: Exception) {
         // Modellen får feilen tilbake og kan prøve på nytt.
+        if (v.nisse == null) verktøyHendelse(true)
         feil(kall, e.message ?: e.toString(), logg)
     }
 }

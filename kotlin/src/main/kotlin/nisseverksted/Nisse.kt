@@ -36,5 +36,5 @@ fun nisse(verktøynavn: String, beskrivelse: String, oppsett: Oppsett): Verktoy 
             svar.tekst.ifEmpty { "[${oppsett.navn} svarte ikke med tekst]" }
         }
     }
-    return Verktoy(verktøynavn, beskrivelse, SKJEMA, if (oppsett.system != null) kjør else null)
+    return Verktoy(verktøynavn, beskrivelse, SKJEMA, if (oppsett.system != null) kjør else null).also { it.nisse = oppsett.navn }
 }
