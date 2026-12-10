@@ -1,18 +1,22 @@
 """Juleskjermen: se verkstedet jobbe, live i terminalen.
 
-  python juleskjerm.py          PR #212
-  python juleskjerm.py 214      en annen PR
+  python juleskjerm.py
 
-Verksmesteren og nissene får hvert sitt kort, oppdragene og svarene ruller
-forbi nederst, og til slutt kommer dommen: snill, slem eller sjekkes to ganger.
-Finnes det fasit for PR-en, vises målingen også.
+Velg en pull request med piltastene, eller kjør alle. Verksmesteren og nissene
+får hvert sitt kort, oppdragene og svarene ruller forbi nederst, og til slutt
+kommer dommen: snill, slem eller sjekkes to ganger. Finnes det fasit for PR-en,
+vises målingen også. Programmet går tilbake til menyen til du velger Avslutt.
+Ctrl+C under en kjøring avbryter den og går tilbake til menyen.
 """
 
+import itertools
 import random
+import re
 import sys
 import threading
 import time
 from collections import deque
+from contextvars import ContextVar
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -28,6 +32,8 @@ from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
+import questionary
+from questionary import Choice, Separator, Style
 
 import agent
 import hendelser
@@ -35,6 +41,13 @@ import verksted
 from maal import FASIT, finn_dom, mål
 
 LOGG = Path(__file__).resolve().parent.parent / "logg"
+DATA = Path(__file__).resolve().parent.parent / "data"
+
+# Hvilken kjøring en hendelse hører til. Nissenes tråder arver den (copy_context
+# i agent.py), så en avbrutt kjøring som jobber videre i bakgrunnen ikke tegner
+# seg inn på skjermen til den neste.
+KJØRING: ContextVar[int | None] = ContextVar("kjøring", default=None)
+_nummer = itertools.count(1)
 
 RØD = "#e63946"
 GRØNN = "#2a9d8f"
@@ -73,6 +86,7 @@ class Verkstedet:
 
     def __init__(self, pr):
         self.pr = pr
+        self.id = next(_nummer)
         self.lås = threading.Lock()
         self.start = time.monotonic()
         self.nisser = {}
@@ -103,6 +117,8 @@ class Verkstedet:
         self.strøm.append((f"{int(sekunder // 60):02d}:{int(sekunder % 60):02d}", tekst))
 
     def hendelse(self, h):
+        if KJØRING.get() != self.id:
+            return
         with self.lås:
             type_ = h["type"]
             navn = h.get("agent", "")
@@ -330,14 +346,14 @@ def målingen(pr, tekst):
 
 # ── Kjøringen ──
 
-def main(argv):
-    pr = (argv[0] if argv else "212").lstrip("#")
-    konsoll = Console()
+def kjør_en(pr, konsoll):
+    """Kjører verkstedet på én PR med live-skjermen. Gir resultatet, eller None
+    hvis kjøringen ble avbrutt med Ctrl+C eller krasjet."""
     v = Verkstedet(pr)
     hendelser.lyttere.append(v.hendelse)
-    agent.STILLE = True
 
     def kjør():
+        KJØRING.set(v.id)
         try:
             v.svar = agent.kjør_agent(**verksted.verksmester, oppgave=f"PR #{pr} har kommet inn. Er den snill eller slem?")
         except Exception as e:  # Vises på skjermen i stedet for å drepe den.
@@ -361,28 +377,193 @@ def main(argv):
                 ramme += 1
                 time.sleep(0.12)
     except KeyboardInterrupt:
-        konsoll.print(f"[{RØD}]Verkstedet ble stengt før det var ferdig.[/]")
-        return
+        # Tråden kan ikke stoppes, så den jobber ferdig i bakgrunnen. Hendelsene
+        # dens når ikke skjermen lenger, og svaret kastes.
+        konsoll.print(Panel(
+            f"PR #{pr} ble avbrutt. Kjøringen som var i gang, blir ferdig i bakgrunnen, men svaret brukes ikke.",
+            border_style=GULL,
+        ))
+        return None
+    finally:
+        hendelser.lyttere.remove(v.hendelse)
 
     if v.feil:
         konsoll.print(Panel(f"{v.feil}", title="❌ Verkstedet krasjet", border_style=RØD))
-        sys.exit(1)
+        return None
 
     tekst = v.svar.tekst
     LOGG.mkdir(exist_ok=True)
     (LOGG / f"anmeldelse-{pr}.md").write_text(tekst, encoding="utf-8")
+    return {
+        "pr": pr,
+        "tekst": tekst,
+        "dom": finn_dom(tekst),
+        "måling": mål(pr, tekst) if pr in FASIT else None,
+        "kall": v.kall,
+        "inn": v.inn,
+        "ut": v.ut,
+        "sekunder": time.monotonic() - v.start,
+    }
 
-    konsoll.print(Panel(Markdown(tekst), title=f"[bold {GULL}]🎅 Anmeldelsen av PR #{pr}[/]", border_style=GRAN, box=box.ROUNDED))
-    konsoll.print(dom_banner(finn_dom(tekst)))
-    måling = målingen(pr, tekst)
+
+def tidsbruk(r):
+    s = r["sekunder"]
+    return f"{int(s // 60)} min {int(s % 60)} s"
+
+
+def vis_rapport(r, konsoll):
+    """Dommen og målingen først. Hele anmeldelsen når brukeren vil lese den."""
+    konsoll.clear()
+    konsoll.print(dom_banner(r["dom"]))
+    måling = målingen(r["pr"], r["tekst"])
     if måling:
         konsoll.print(måling)
-    sekunder = time.monotonic() - v.start
     konsoll.print(Align.center(Text(
-        f"🎄 {v.kall} kall · {v.inn:,} tokens inn · {v.ut:,} ut · {int(sekunder // 60)} min {int(sekunder % 60)} s · God jul! 🎄".replace(",", " "),
+        f"🎄 PR #{r['pr']} · {r['kall']} kall · {_tokens(r['inn'])} tokens inn · {_tokens(r['ut'])} ut · {tidsbruk(r)} 🎄",
         style=f"italic {SNØ}",
     )))
+    vent(konsoll, "Trykk Enter for å lese hele anmeldelsen")
+    konsoll.print(Panel(Markdown(r["tekst"]), title=f"[bold {GULL}]🎅 Anmeldelsen av PR #{r['pr']}[/]", border_style=GRAN, box=box.ROUNDED))
+    konsoll.print(dom_banner(r["dom"]))
+    vent(konsoll, "Trykk Enter for å gå tilbake til menyen")
+
+
+def vis_resultattavle(resultater, prene, konsoll):
+    konsoll.clear()
+    tabell = Table(box=box.ROUNDED, border_style=GRAN, header_style=f"bold {GULL}", expand=True)
+    tabell.add_column("PR", no_wrap=True)
+    tabell.add_column("Tittel", ratio=1, overflow="ellipsis", no_wrap=True)
+    tabell.add_column("Dom", no_wrap=True)
+    tabell.add_column("Fasit", justify="center", no_wrap=True)
+    tabell.add_column("Feller", justify="right", no_wrap=True)
+    tabell.add_column("Falske alarmer", justify="right", no_wrap=True)
+    tabell.add_column("Tid", justify="right", no_wrap=True)
+    dommer = feller = av = falske = målte = 0
+    for r in resultater:
+        ikon, ord_, farge, _ = DOMMER.get(r["dom"], ("❔", "ukjent", "grey50", ""))
+        m = r["måling"]
+        if m:
+            målte += 1
+            antall = len(FASIT[r["pr"]]["feller"])
+            dommer += m["riktig_dom"]
+            feller += len(m["funnet"])
+            av += antall
+            falske += len(m["falske"])
+        tabell.add_row(
+            f"#{r['pr']}",
+            prene.get(r["pr"], ""),
+            Text(f"{ikon} {r['dom'] or 'ukjent'}", style=f"bold {farge}"),
+            ("✓" if m["riktig_dom"] else "✖") if m else "–",
+            f"{len(m['funnet'])}/{len(FASIT[r['pr']]['feller'])}" if m else "–",
+            str(len(m["falske"])) if m else "–",
+            tidsbruk(r),
+        )
+    konsoll.print(Panel(tabell, title=f"[bold {GULL}]🏆 Resultattavla[/]", border_style=GULL, box=box.DOUBLE))
+    if målte:
+        t = Text(justify="center")
+        t.append(f"{dommer}/{målte} riktige dommer   ", style=f"bold {GRØNN if dommer == målte else RØD}")
+        t.append(f"🎄 {feller}/{av} feller funnet   ", style=f"bold {GULL}")
+        t.append(f"{falske} falske alarmer", style=f"bold {GRØNN if not falske else RØD}")
+        konsoll.print(t)
+    vent(konsoll, "Trykk Enter for å gå tilbake til menyen")
+
+
+def vent(konsoll, tekst):
+    konsoll.print()
+    try:
+        konsoll.input(Text(f"⏎  {tekst} ", style=f"italic {GULL}"))
+    except (KeyboardInterrupt, EOFError):
+        pass
+
+
+# ── Menyen ──
+
+STIL = Style([
+    ("qmark", f"fg:{RØD} bold"),
+    ("question", f"fg:{SNØ} bold"),
+    ("pointer", f"fg:{GULL} bold"),
+    ("highlighted", f"fg:{GULL} bold"),
+    ("selected", f"fg:{GRØNN}"),
+    ("separator", f"fg:{GRAN}"),
+    ("instruction", "fg:#888888 italic"),
+    ("answer", f"fg:{GULL} bold"),
+])
+
+
+def finn_prene():
+    """Alle pull requestene i data/pr/, med tittelen fra beskrivelse.md."""
+    prene = {}
+    for mappe in sorted((DATA / "pr").iterdir(), key=lambda p: int(p.name) if p.name.isdigit() else 0):
+        if not mappe.name.isdigit():
+            continue
+        første = (mappe / "beskrivelse.md").read_text(encoding="utf-8").splitlines()[0]
+        prene[mappe.name] = re.sub(r"^#+\s*", "", første).strip()
+    return prene
+
+
+def velkomst(konsoll, siste):
+    konsoll.clear()
+    tittel = Text(justify="center")
+    tittel.append("🎄  N I S S E V E R K S T E D E T  🎄\n", style=f"bold {RØD}")
+    tittel.append("Snill eller slem · kodegjennomgang som sjekker listen to ganger\n", style=f"italic {SNØ}")
+    if siste:
+        tittel.append(f"\n{len(siste)} anmeldelse{'r' if len(siste) != 1 else ''} så langt i kveld", style="dim")
+    rad = Table.grid(expand=True)
+    rad.add_column(width=11)
+    rad.add_column(ratio=1)
+    rad.add_column(width=11)
+    rad.add_row(juletre(0), Align.center(tittel, vertical="middle"), juletre(3))
+    konsoll.print(Panel(rad, border_style=GRAN, box=box.DOUBLE))
+
+
+def meny(prene, siste, **til_test):
+    valg = []
+    for pr, tittel in prene.items():
+        merke = f"  {DOMMER[siste[pr]][0]} {siste[pr]}" if siste.get(pr) in DOMMER else ""
+        valg.append(Choice(title=f"#{pr}  {tittel}{merke}", value=pr))
+    valg += [Separator("  ─────────────"), Choice(title="🎄 Kjør alle", value="alle"), Choice(title="🚪 Avslutt", value="avslutt")]
+    return questionary.select(
+        "Hvilken pull request skal nissene se på?",
+        choices=valg,
+        qmark="🎅",
+        pointer="➤",
+        instruction="(piltastene og Enter)",
+        style=STIL,
+        **til_test,
+    ).ask()  # None ved Ctrl+C
+
+
+def main():
+    konsoll = Console()
+    agent.STILLE = True
+    prene = finn_prene()
+    siste = {}  # PR -> siste dom i kveld
+    while True:
+        velkomst(konsoll, siste)
+        valgt = meny(prene, siste)
+        if valgt in (None, "avslutt"):
+            konsoll.print(Align.center(Text("🎄 Verkstedet stenger. God jul! 🎄", style=f"bold {GULL}")))
+            return
+        if valgt == "alle":
+            resultater = []
+            for pr in prene:
+                r = kjør_en(pr, konsoll)
+                if r is None:
+                    break
+                siste[pr] = r["dom"]
+                resultater.append(r)
+            if resultater:
+                vis_resultattavle(resultater, prene, konsoll)
+            else:
+                vent(konsoll, "Trykk Enter for å gå tilbake til menyen")
+        else:
+            r = kjør_en(valgt, konsoll)
+            if r is None:
+                vent(konsoll, "Trykk Enter for å gå tilbake til menyen")
+                continue
+            siste[valgt] = r["dom"]
+            vis_rapport(r, konsoll)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    main()

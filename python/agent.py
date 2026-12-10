@@ -85,7 +85,7 @@ def kjør_agent(*, system, oppgave, verktøy=(), navn="agent", ikon="🤖") -> S
             raise RuntimeError(f"{navn} er for dypt nede (nivå {nivå}, maks {MAX_DYBDE}). La verksmesteren fordele jobben i stedet.")
         hendelse("start", agent=navn, ikon=ikon, niva=nivå, forelder=forelder, tekst=kutt(oppgave, 300))
         svar = _løkke(system, oppgave, verktøy, navn, ikon, nivå)
-        if nivå == 0:
+        if nivå == 0 and not STILLE:
             print(_grå(f"\n🎄 {forbruk['kall']} kall til modellen, {_tall(forbruk['inn'])} tokens inn, {_tall(forbruk['ut'])} ut"), flush=True)
             hendelse("ferdig", agent=navn, tekst=kutt(svar.tekst, 600), stoppet=svar.stoppet, **forbruk)
         else:
