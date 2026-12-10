@@ -6,7 +6,9 @@ En nisse er bare en agent som kjører den samme løkken på oppdrag fra en annen
 import inspect
 import json
 import os
-from contextvars import ContextVar
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,6 +50,9 @@ _forelder: ContextVar[str | None] = ContextVar("forelder", default=None)
 # Tokenforbruket for hele kjøringen, alle agentene til sammen. Skrives ut når
 # verksmesteren er ferdig, så dere ser hva flere nisser koster.
 forbruk = {"kall": 0, "inn": 0, "ut": 0}
+# Nissene kjører samtidig i hver sin tråd, så tellingen og utskriften må låses.
+_forbruk_lås = threading.Lock()
+_skrive_lås = threading.Lock()
 
 _klient = None
 
@@ -119,9 +124,10 @@ def _løkke(system, oppgave, verktøy, navn, ikon, nivå) -> Svar:
         messages.append({"role": "assistant", "content": svar.content})
         bruk = svar.usage
         inn = bruk.input_tokens + (getattr(bruk, "cache_creation_input_tokens", None) or 0) + (getattr(bruk, "cache_read_input_tokens", None) or 0)
-        forbruk["kall"] += 1
-        forbruk["inn"] += inn
-        forbruk["ut"] += bruk.output_tokens
+        with _forbruk_lås:
+            forbruk["kall"] += 1
+            forbruk["inn"] += inn
+            forbruk["ut"] += bruk.output_tokens
         hendelse("tenker", agent=navn, runde=runde, inn=inn, ut=bruk.output_tokens)
 
         tekst = "\n".join(b.text for b in svar.content if b.type == "text").strip()
@@ -145,18 +151,25 @@ def _løkke(system, oppgave, verktøy, navn, ikon, nivå) -> Svar:
             logg("✖ Svaret ble kuttet (max_tokens).", _oransje)
             return Svar(siste_tekst, "max_tokens", runde)
 
-        # Modellen kan be om flere verktøy samtidig. De kjøres ett og ett, og alle
-        # resultatene må tilbake i én og samme melding.
-        resultater = []
-        for kall in (b for b in svar.content if b.type == "tool_use"):
+        # Modellen kan be om flere verktøy samtidig. De kjøres samtidig, hver i sin
+        # tråd, så nissene jobber parallelt. Alle resultatene må tilbake i én og
+        # samme melding, i samme rekkefølge som kallene.
+        kallene = [b for b in svar.content if b.type == "tool_use"]
+        for kall in kallene:
             logg(_oransje(f"→ {kall.name}") + _grå(f" {_kort(json.dumps(kall.input, ensure_ascii=False), 200)}"))
-            token = _dybde.set(nivå)
-            forelder_token = _forelder.set(navn)
-            try:
-                resultater.append(_kjør_verktøy(etter_navn, kall, logg, navn))
-            finally:
-                _forelder.reset(forelder_token)
-                _dybde.reset(token)
+
+        def kjør_ett(kall):
+            _dybde.set(nivå)
+            _forelder.set(navn)
+            return _kjør_verktøy(etter_navn, kall, logg, navn)
+
+        if len(kallene) == 1:
+            resultater = [copy_context().run(kjør_ett, kallene[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=len(kallene)) as utfører:
+                # Hver tråd får sin egen kopi av konteksten, så dybde og forelder blir riktige.
+                fremtider = [utfører.submit(copy_context().run, kjør_ett, kall) for kall in kallene]
+                resultater = [f.result() for f in fremtider]
         messages.append({"role": "user", "content": resultater})
 
     logg(f"✖ Stoppet etter {MAX_ITERASJONER} runder (MAX_ITERASJONER).", _oransje)
@@ -231,8 +244,11 @@ def _lag_logg(navn, ikon, nivå):
     merke = f"{'  ' * nivå}\x1b[38;5;{farge}m{ikon} {navn}\x1b[0m"
 
     def logg(tekst, stil=lambda t: t):
-        for linje in tekst.split("\n"):
-            print(f"{merke} {stil(linje)}", flush=True)
+        # Hele meldingen skrives samlet, så linjene fra nisser som jobber samtidig
+        # ikke blandes midt i en melding.
+        with _skrive_lås:
+            for linje in tekst.split("\n"):
+                print(f"{merke} {stil(linje)}", flush=True)
 
     return logg
 
