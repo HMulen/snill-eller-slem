@@ -53,6 +53,8 @@ forbruk = {"kall": 0, "inn": 0, "ut": 0}
 # Nissene kjører samtidig i hver sin tråd, så tellingen og utskriften må låses.
 _forbruk_lås = threading.Lock()
 _skrive_lås = threading.Lock()
+# Juleskjermen tegner selv, så da skal ikke løkken skrive til konsollen.
+STILLE = False
 
 _klient = None
 
@@ -246,6 +248,8 @@ def _lag_logg(navn, ikon, nivå):
     def logg(tekst, stil=lambda t: t):
         # Hele meldingen skrives samlet, så linjene fra nisser som jobber samtidig
         # ikke blandes midt i en melding.
+        if STILLE:
+            return
         with _skrive_lås:
             for linje in tekst.split("\n"):
                 print(f"{merke} {stil(linje)}", flush=True)

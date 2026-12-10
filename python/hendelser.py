@@ -41,9 +41,19 @@ def ny_hendelsesfil() -> None:
             pass
 
 
+# Funksjoner som vil se hendelsene mens de skjer (juleskjermen). Får hver
+# hendelse som en dict, også når filen er slått av.
+lyttere = []
+
+
 def hendelse(type_: str, **felt) -> None:
     """Feltene skrives i den rekkefølgen de står, likt i alle fem språk."""
     global _n
+    for lytter in lyttere:
+        try:
+            lytter({"type": type_, **felt})
+        except Exception:  # En lytter skal aldri stoppe agenten.
+            pass
     if _av():
         return
     with _lås:

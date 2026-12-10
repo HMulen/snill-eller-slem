@@ -21,6 +21,8 @@ Setup: `cp .env.example .env` and set `ANTHROPIC_API_KEY` (optional: `MODELL`, `
 
 Run from inside the language directory (`gradlew.bat` on Windows). `npm install` / `pip install -r requirements.txt` first. There is no test suite or linter for the workshop code itself.
 
+Live view (Python only): `python juleskjerm.py [pr]` runs the workshop in a full-screen `rich` UI fed by `hendelser.lyttere`; it sets `agent.STILLE` to silence the normal console log, then prints the review, verdict banner and the score against the fasit.
+
 Quality measurement (Python only): `python maal.py [212 213 214]` runs the workshop and grades verdicts, traps found and false alarms against `fasit.md` (regex-based; checks that a trap is mentioned, not how it's rated). `python maal.py --fra ../logg` re-grades the saved reviews in `logg/anmeldelse-<pr>.md` without API calls. Update both `fasit.md` and `FASIT` in `maal.py` together.
 
 ## Architecture

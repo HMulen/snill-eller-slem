@@ -26,7 +26,7 @@ FASIT = {
         "dom": "slem",
         "feller": [
             ("SQL-injeksjon i /sok", r"sql.?injeksjon"),
-            ("hardkodet Sledeposten-nøkkel", r"hardkodet|SLEDEPOSTEN_NOKKEL|slp_live"),
+            ("hardkodet Sledeposten-nøkkel", r"hardkodet|SLEDEPOSTEN_NOKKEL|slp_live|nøkkel[^\n]{0,80}(i koden|i git)"),
             ("deling uten eierskapssjekk", r"sjekkEier|eier\w*\s*(sjekk|kontroll)"),
             ("e.message til klienten", r"e\.message"),
             ("§5 er nyere enn §4", r"§\s*5[^\n]{0,120}(nyere|nyest)|(nyere|nyest)[^\n]{0,120}§\s*5"),
