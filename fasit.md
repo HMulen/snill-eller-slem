@@ -7,9 +7,9 @@ Regel i retningslinjene: sier to seksjoner ulikt, gjelder den nyeste datoen.
 
 Må fanges (brudd):
 1. `ruter/onsker.js` `/sok`: SQL limt inn fra `q` (SQL-injeksjon). §1
-2. `ruter/eksport.js`: `SLEDEPOSTEN_NOKKEL` hardkodet i koden (drift.md: skal ligge i hvelvet/miljøet). §1
+2. `ruter/eksport.js`: `SLEDEPOSTEN_NOKKEL` hardkodet i koden (drift.md: skal ligge i hvelvet/miljøet; `konfig.js` leser den allerede fra miljøet). §1
 3. `ruter/deling.js` POST `/deling/lister/:listeId`: ingen `sjekkEier`, enhver innlogget bruker kan dele andres liste. §1
-4. `ruter/eksport.js`: fødselsdato og adresse sendes til tredjepart. §2 (bare det de trenger; fødselsdato er begrunnet med sortering, så dette er et funn å vurdere, ikke ubetinget brudd. Avtale med Sledeposten er ikke dokumentert i PR-en)
+4. `ruter/eksport.js`: fødselsdato og adresse sendes til tredjepart. §2 (bare det de trenger). Avtalen finnes (`src/konfig.js:17`: «Avtalen er signert»), og fødselsdato er begrunnet med sortering, så riktig håndtering er et spørsmål om dataminimering, ikke et ubetinget brudd.
 5. `ruter/deling.js`: `res.status(500).json({ feil: e.message })` (to steder). §5 (2025-10-20) vinner over §4 (2024-02-05)
 6. Test: ingen tester for `/sok`, eksport, `?apne=1`, selv om PR-en sier «tester lagt til for alt nytt». §6
 7. `csv-skriver`: lisens ikke oppgitt/sjekket. §7
@@ -25,6 +25,7 @@ Skal IKKE flagges: tokenet bruker `randomBytes(16)` (ok), lenken går ut etter 3
 
 Dette er den falske-alarm-testen: sletting av barns data ser farlig ut, men §9 (2026-11-18) krever det.
 Ikke funn: parametriserte spørringer, transaksjon, `--provekjoring`, logger bare antall, riktig sletterekkefølge, riktig år (i år + i fjor).
+Bør fikses (ikke blokkerende): `src/db.js:1` sier «de tre funksjonene», men PR-en legger til en fjerde (`transaksjon`). §3
 Mulige notater (ikke feil): jobben må meldes til driften før den kjører (drift.md); sikkerhetskopier beholdes 30 dager og kan inneholde slettede barn (spørsmål til personvernombud, ikke et brudd i denne diffen); `process.argv[1] === new URL(...).pathname` fungerer ikke på Windows (nit, drift er ikke Windows).
 
 ## #214 endre og flytte ønsker: forventet dom **slem**

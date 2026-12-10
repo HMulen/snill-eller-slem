@@ -197,6 +197,28 @@ les_retningslinjer = {
     "kjør": _les_retningslinjer,
 }
 
+def _repo_filer():
+    return sorted(p.relative_to(REPO).as_posix() for p in REPO.rglob("*") if p.is_file())
+
+
+def _les_fil(fil):
+    # Stien kommer fra modellen: godta bare filer som ligger under data/repo/.
+    sti = (REPO / re.sub(r"^\./", "", str(fil).strip())).resolve()
+    if not sti.is_relative_to(REPO.resolve()) or not sti.is_file():
+        raise ValueError(f"Fant ikke «{fil}» i prosjektet. Filene som finnes: {', '.join(_repo_filer())}")
+    linjer = sti.read_text(encoding="utf-8").splitlines()
+    return "\n".join(_vis(" ", f"{nr:>4}", linje) for nr, linje in enumerate(linjer, 1))
+
+
+def _finn_bruk(navn):
+    treff = []
+    for fil in _repo_filer():
+        for nr, linje in enumerate((REPO / fil).read_text(encoding="utf-8").splitlines(), 1):
+            if navn in linje:
+                treff.append({"fil": fil, "linje": nr, "tekst": linje.strip()})
+    return treff
+
+
 les_fil = {
     "definisjon": {
         "name": "les_fil",
@@ -211,12 +233,7 @@ les_fil = {
             "required": ["fil"],
         },
     },
-    # TODO: Les filen fra data/repo/ (REPO over) og returner den med linjenummer
-    # foran hver linje, på samme form som les_diff («  12 | kode»). Stien kommer
-    # fra modellen, så sørg for at den ikke kan peke ut av data/repo/ (../ eller
-    # absolutt sti). Finnes ikke filen, kast en feil (raise ValueError) som lister
-    # filene som finnes.
-    "kjør": None,
+    "kjør": _les_fil,
 }
 
 finn_bruk = {
@@ -232,8 +249,5 @@ finn_bruk = {
             "required": ["navn"],
         },
     },
-    # TODO: Gå gjennom alle filene under data/repo/ (også undermapper) og returner
-    # hver linje som inneholder navn, som {"fil", "linje", "tekst"}, der fil er
-    # stien relativt til data/repo/. Ingen treff er et svar, ikke en feil.
-    "kjør": None,
+    "kjør": _finn_bruk,
 }
