@@ -21,6 +21,8 @@ Setup: `cp .env.example .env` and set `ANTHROPIC_API_KEY` (optional: `MODELL`, `
 
 Run from inside the language directory (`gradlew.bat` on Windows). `npm install` / `pip install -r requirements.txt` first. There is no test suite or linter for the workshop code itself.
 
+Quality measurement (Python only): `python maal.py [212 213 214]` runs the workshop and grades verdicts, traps found and false alarms against `fasit.md` (regex-based; checks that a trap is mentioned, not how it's rated). `python maal.py --fra ../logg` re-grades the saved reviews in `logg/anmeldelse-<pr>.md` without API calls. Update both `fasit.md` and `FASIT` in `maal.py` together.
+
 ## Architecture
 
 - **Verksted (`verksted.js` / `verksted.py` / `Verksted.java|kt` / `verksted.go`)** — the file teams edit. Defines each nisse (`navn`, `ikon`, `system` prompt, `verktøy`) and the `verksmester` whose tools are `lesPr` plus one `nisse(...)` tool per specialist. A nisse with `system: null` is a **stub** and is not sent to the model (same for tools with `kjør: null`). `lesbarhetsnissen` ships as a stub with a TODO; `sikkerhetsnissen` is the reference pattern.
