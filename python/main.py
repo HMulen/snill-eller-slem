@@ -3,6 +3,10 @@
 import os
 import sys
 
+# Windows-konsollen bruker cp1252 og krasjer på æøå og emoji.
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
+
 from agent import kjør_agent
 from verksted import eksempel_oppgave, verksmester
 

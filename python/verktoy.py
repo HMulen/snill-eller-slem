@@ -15,13 +15,13 @@ def _les_tekst(*deler):
     return DATA.joinpath(*deler).read_text(encoding="utf-8")
 
 
-# Hver pull request ligger i data/pr/<nummer>/. Uten nummer gjelder det #212.
-STANDARD_PR = "212"
+# Hver pull request ligger i data/pr/<nummer>/. Nummeret er påkrevd: en stille
+# standard (#212) gjorde at nisser som glemte nummeret, leste feil PR.
 
 
 def _finn_pr(pr):
     if pr is None or pr == "":
-        return STANDARD_PR
+        raise ValueError("Oppgi pr, nummeret på pull requesten (f.eks. 213). Står det ikke i oppdraget, si fra at du mangler det.")
     if isinstance(pr, float) and pr.is_integer():
         pr = int(pr)
     alle = sorted((p.name for p in (DATA / "pr").iterdir() if re.fullmatch(r"\d+", p.name)), key=int)
@@ -115,13 +115,14 @@ les_pr = {
         "name": "les_pr",
         "description": (
             "Leser en pull request: tittel, forfatter og beskrivelsen av hva den gjør, pluss listen over endrede filer "
-            "(status ny eller endret, og antall linjer lagt til og fjernet). Beskrivelsen er det forfatteren sier, ikke nødvendigvis det koden gjør. Uten pr: #212. Et nummer som ikke finnes, gir listen over pull requestene."
+            "(status ny eller endret, og antall linjer lagt til og fjernet). Beskrivelsen er det forfatteren sier, ikke nødvendigvis det koden gjør. Et nummer som ikke finnes, gir listen over pull requestene."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "pr": {"type": "number", "description": "Nummeret på pull requesten, f.eks. 213. Utelat for #212."},
+                "pr": {"type": "number", "description": "Nummeret på pull requesten, f.eks. 213. Påkrevd."},
             },
+            "required": ["pr"],
         },
     },
     "kjør": _les_pr,
@@ -141,14 +142,15 @@ les_diff = {
         "description": (
             "Leser endringene i en pull request som unified diff. Uten fil: hele diffen. Med fil (hele stien eller filnavnet): bare den filen. "
             "Foran hver linje står linjenummeret i filen etter endringen, så funn kan oppgis med fil og linje. "
-            "Linjer med + er lagt til, linjer med - er fjernet og har ikke nummer. Diffen viser bare de endrede linjene og noen linjer rundt. Uten pr: #212."
+            "Linjer med + er lagt til, linjer med - er fjernet og har ikke nummer. Diffen viser bare de endrede linjene og noen linjer rundt."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "fil": {"type": "string", "description": "Filen du vil se, f.eks. src/app.js eller app.js. Utelat for hele diffen."},
-                "pr": {"type": "number", "description": "Nummeret på pull requesten, f.eks. 213. Utelat for #212."},
+                "pr": {"type": "number", "description": "Nummeret på pull requesten, f.eks. 213. Påkrevd."},
             },
+            "required": ["pr"],
         },
     },
     "kjør": _les_diff,

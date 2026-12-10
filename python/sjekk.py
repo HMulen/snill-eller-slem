@@ -5,6 +5,10 @@ eller sier hva som er galt. Kjør den før start, ikke etter.
 import os
 import sys
 
+# Windows-konsollen bruker cp1252 og krasjer på æøå og emoji.
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
+
 import anthropic
 
 from agent import MODELL, hent_klient
